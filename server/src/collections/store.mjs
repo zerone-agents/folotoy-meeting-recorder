@@ -1,5 +1,6 @@
-import {inLifecycleTransaction} from '../recording-lifecycle.mjs';
-import {randomUUID} from 'node:crypto';
+import {inLifecycleTransaction,databaseNow,startRetentionInTx} from '../recording-lifecycle.mjs';
+import {validateCollectionMinutes,seedCollectionMinutes} from './minutes.mjs';
+import {randomUUID,createHash} from 'node:crypto';
 import {groupRecordings} from './grouping.mjs';
 import {createSingletonInTx} from './schema.mjs';
 import {appendCollectionEventInTx} from './events.mjs';
@@ -80,4 +81,87 @@ export class CollectionStore {
   return {affectedCollectionIds:affected,createdCollectionIds:created,retiredCollectionIds:retired};
  }
  queueInTx(id){const c=this.get(id);if(c.lifecycle!=='active')return;this.db.prepare("INSERT INTO collection_jobs(collection_id,membership_epoch) VALUES(?,?) ON CONFLICT(collection_id) DO UPDATE SET state='queued',membership_epoch=excluded.membership_epoch,generation=collection_jobs.generation+1,lease_token=NULL,lease_until=NULL,parent_revision=NULL,input_hash=NULL,attempts=0,retry_at=0,last_error=NULL").run(id,c.membership_epoch)}
+ inputsInTx(id){
+  const members=this.members(id),transcripts=new Map();
+  for(const row of members){if(!row.transcript)continue;let t;try{t=JSON.parse(row.transcript)}catch{continue}
+   if(!this.db.prepare('SELECT 1 FROM transcript_versions WHERE meeting_id=? AND version_id=? AND data=?').get(row.id,t.versionId,row.transcript))continue;
+   transcripts.set(row.id,{...t,recordedAt:row.recorded_at,timeTrust:row.time_trust,durationSeconds:row.duration_ms===null?t.durationSeconds:row.duration_ms/1000,captureReason:row.reason});
+  }return {members,transcripts};
+ }
+ revisionSnapshot(row){return {snapshotId:row.snapshot_id,collectionId:row.collection_id,revision:row.revision,membershipEpoch:row.membership_epoch,members:this.db.prepare('SELECT recording_id AS recordingId,transcript_version AS transcriptVersion FROM collection_revision_inputs WHERE collection_id=? AND revision=? ORDER BY ordinal').all(row.collection_id,row.revision).map(x=>({...x})),inputHash:row.input_hash}}
+ rebuildFromValidPrefix(id,{modelKey='collection-default-v1'}={}){if(!inLifecycleTransaction(this.db))return this.store.tx(()=>this.rebuildFromValidPrefix(id,{modelKey}));
+  const c=this.get(id);if(c.lifecycle!=='active')return null;const {members,transcripts}=this.inputsInTx(id);if(!members.length)return null;
+  const ordered=members.map(m=>({recordingId:m.id,transcriptVersion:transcripts.get(m.id)?.versionId??null}));
+  let parent=null,previous=null;
+  for(const r of this.db.prepare("SELECT * FROM collection_revisions WHERE collection_id=? AND state='valid' AND minutes IS NOT NULL AND model_key IN (?, 'legacy') ORDER BY covered_count DESC,revision DESC").all(id,modelKey)){
+   const snap=this.revisionSnapshot(r);if(!equal(snap.members,ordered.slice(0,r.covered_count))||r.covered_count>members.length||snap.members.some(m=>m.transcriptVersion===null))continue;
+   let value;try{value=JSON.parse(r.minutes);if(!value.snapshot){if(snap.members.length!==1)continue;const m=snap.members[0];value=seedCollectionMinutes(value,{recordingId:m.recordingId,transcript:transcripts.get(m.recordingId),snapshot:snap,machineVersion:r.revision})}}catch{continue}
+   parent=r;previous=value;break;
+  }
+  const covered=parent?.covered_count??0;
+  if(covered===members.length)return {parentRevision:parent.revision,nextRecordingId:null,reuseRevision:parent.revision,minutes:previous,snapshot:this.revisionSnapshot(parent),transcripts};
+  const nextRecordingId=members[covered].id;if(!transcripts.has(nextRecordingId))return null;
+  const selected=ordered.slice(0,covered+1),inputHash=createHash('sha256').update(JSON.stringify(selected)).digest('hex');
+  return {parentRevision:parent?.revision??null,nextRecordingId,previous,transcripts,snapshot:{snapshotId:randomUUID(),collectionId:id,revision:c.revision_counter+1,membershipEpoch:c.membership_epoch,members:selected,inputHash}};
+ }
+ ready(){return this.db.prepare("SELECT j.collection_id AS id,j.state FROM collection_jobs j JOIN collections c ON c.id=j.collection_id WHERE c.lifecycle='active' AND ((j.state='queued' AND j.retry_at<=unixepoch()) OR (j.state='running' AND j.lease_until<=unixepoch())) ORDER BY j.rowid LIMIT 20").all()}
+ claim(id,{leaseSeconds=90,modelKey='collection-default-v1'}={}){
+  if(!Number.isSafeInteger(leaseSeconds)||leaseSeconds<1||typeof modelKey!=='string'||!modelKey||modelKey.length>2048)fail('invalid');
+  return this.store.tx(()=>{const c=this.get(id),job=this.db.prepare('SELECT * FROM collection_jobs WHERE collection_id=?').get(id),now=databaseNow(this.db);
+   if(c.lifecycle!=='active'||!job||!((job.state==='queued'&&job.retry_at<=now)||(job.state==='running'&&job.lease_until<=now)))return null;
+   if(job.attempts>=3){this.db.prepare("UPDATE collection_jobs SET state='failed',last_error='attempt_limit',lease_token=NULL,lease_until=NULL WHERE collection_id=?").run(id);return null}
+   const plan=this.rebuildFromValidPrefix(id,{modelKey});
+   if(!plan){this.db.prepare("UPDATE collection_jobs SET state='waiting',lease_token=NULL,lease_until=NULL WHERE collection_id=?").run(id);return null}
+   if(plan.reuseRevision&&c.latest_revision===plan.reuseRevision){this.db.prepare("UPDATE collection_jobs SET state='done',lease_token=NULL,lease_until=NULL WHERE collection_id=?").run(id);return null}
+   const token=randomUUID(),generation=job.generation+1,deadline=now+leaseSeconds;
+   this.db.prepare("UPDATE collection_jobs SET state='running',generation=?,membership_epoch=?,lease_token=?,lease_until=?,parent_revision=?,input_hash=?,model_key=?,attempts=attempts+1,last_error=NULL WHERE collection_id=?").run(generation,c.membership_epoch,token,deadline,plan.parentRevision,plan.snapshot.inputHash,modelKey,id);
+   this.db.prepare('UPDATE collections SET latest_revision=? WHERE id=?').run(plan.parentRevision,id);
+   return {id,token,generation,deadline,membershipEpoch:c.membership_epoch,parentRevision:plan.parentRevision,inputHash:plan.snapshot.inputHash,modelKey,snapshot:plan.snapshot,reuseRevision:plan.reuseRevision??null};
+  });
+ }
+ validLeaseInTx(lease){const row=this.db.prepare("SELECT j.*,c.lifecycle,c.membership_epoch AS current_epoch,c.latest_revision FROM collection_jobs j JOIN collections c ON c.id=j.collection_id WHERE j.collection_id=? AND j.state='running' AND j.generation=? AND j.lease_token=? AND j.lease_until>unixepoch()").get(lease.id,lease.generation,lease.token);return row&&row.lifecycle==='active'&&row.current_epoch===lease.membershipEpoch&&row.membership_epoch===lease.membershipEpoch&&row.parent_revision===lease.parentRevision&&row.latest_revision===lease.parentRevision&&row.input_hash===lease.inputHash&&row.model_key===lease.modelKey?row:null}
+ renew(lease,leaseSeconds=90){if(!Number.isSafeInteger(leaseSeconds)||leaseSeconds<1)fail('invalid');return this.store.tx(()=>{if(!this.validLeaseInTx(lease))return false;this.store.live(lease.snapshot.members.map(x=>x.recordingId),()=>{});this.db.prepare('UPDATE collection_jobs SET lease_until=unixepoch()+? WHERE collection_id=?').run(leaseSeconds,lease.id);return true})}
+ job(lease){return this.store.tx(()=>{if(!this.validLeaseInTx(lease))fail('stale_lease');const plan=this.rebuildFromValidPrefix(lease.id,{modelKey:lease.modelKey});if(!plan||plan.snapshot.inputHash!==lease.inputHash||plan.parentRevision!==lease.parentRevision)fail('stale_lease');return {...plan,snapshot:lease.snapshot,next:plan.nextRecordingId?{recordingId:plan.nextRecordingId,transcript:plan.transcripts.get(plan.nextRecordingId)}:null}})}
+ publish(lease,{snapshot,minutes}){return this.store.tx(()=>{
+  if(!this.validLeaseInTx(lease))return false;if(!equal(snapshot,lease.snapshot))fail('snapshot_conflict');
+  const plan=this.rebuildFromValidPrefix(lease.id,{modelKey:lease.modelKey});if(!plan||plan.snapshot.inputHash!==lease.inputHash||plan.parentRevision!==lease.parentRevision)return false;
+  this.store.live(snapshot.members.map(m=>m.recordingId),()=>{});let revision;
+  if(lease.reuseRevision){revision=lease.reuseRevision;minutes=plan.minutes}
+  else{
+   const c=this.get(lease.id);if(c.revision_counter+1!==snapshot.revision)return false;
+   minutes=validateCollectionMinutes(minutes,{previous:plan.previous,snapshot,transcripts:plan.transcripts});revision=snapshot.revision;
+   this.db.prepare('INSERT INTO collection_revisions(collection_id,revision,snapshot_id,membership_epoch,input_hash,parent_revision,covered_count,model_key,minutes) VALUES(?,?,?,?,?,?,?,?,?)').run(lease.id,revision,snapshot.snapshotId,snapshot.membershipEpoch,snapshot.inputHash,lease.parentRevision,snapshot.members.length,lease.modelKey,JSON.stringify(minutes));
+   snapshot.members.forEach((m,i)=>this.db.prepare('INSERT INTO collection_revision_inputs VALUES(?,?,?,?,?)').run(lease.id,revision,i,m.recordingId,m.transcriptVersion));
+   this.db.prepare('UPDATE collections SET revision_counter=? WHERE id=?').run(revision,lease.id);
+  }
+  this.db.prepare('UPDATE collections SET latest_revision=? WHERE id=?').run(revision,lease.id);
+  startRetentionInTx(this.db,snapshot.members.map(m=>m.recordingId),databaseNow(this.db),'coverage');
+  const event=appendCollectionEventInTx(this.db,lease.id,'meeting.minutes.completed',{snapshot,title:minutes.meeting?.topic??'待确认',completedAt:databaseNow(this.db),supersedes:snapshot.members.map(m=>({sourceType:'recording',id:m.recordingId}))});
+  if(!lease.reuseRevision)this.db.prepare('UPDATE collection_revisions SET source_version=? WHERE collection_id=? AND revision=?').run(event.sourceVersion,lease.id,revision);
+  const count=this.db.prepare('SELECT count(*) n FROM collection_members WHERE collection_id=?').get(lease.id).n;
+  this.db.prepare('UPDATE collection_jobs SET state=?,attempts=0,retry_at=0,last_error=NULL,lease_token=NULL,lease_until=NULL,input_hash=NULL WHERE collection_id=?').run(snapshot.members.length<count?'queued':'done',lease.id);
+  this.db.prepare('DELETE FROM collection_diagnostics WHERE collection_id=?').run(lease.id);return true;
+ })}
+ retry(lease,code){if(!/^[a-z0-9_]{1,80}$/.test(code??''))code='processing_failed';return this.store.tx(()=>{if(!this.validLeaseInTx(lease))return false;this.db.prepare("UPDATE collection_jobs SET state=CASE WHEN attempts>=3 THEN 'failed' ELSE 'queued' END,retry_at=unixepoch()+MIN(60,5*attempts),last_error=?,lease_token=NULL,lease_until=NULL WHERE collection_id=?").run(code,lease.id);return true})}
+ release(lease){return this.store.tx(()=>{if(!this.validLeaseInTx(lease))return false;this.db.prepare("UPDATE collection_jobs SET state='queued',attempts=MAX(0,attempts-1),retry_at=0,lease_token=NULL,lease_until=NULL WHERE collection_id=?").run(lease.id);return true})}
+ saveFailure(lease,record){return this.store.tx(()=>{if(!this.validLeaseInTx(lease))return false;this.store.live(lease.snapshot.members.map(m=>m.recordingId),()=>{});let data=JSON.stringify(record);if(Buffer.byteLength(data)>4*1024*1024)data=JSON.stringify({event:'minutes_runtime_failure',error:'diagnostic_too_large',truncated:true});
+  this.db.prepare('INSERT OR REPLACE INTO collection_diagnostics VALUES(?,?,?,?)').run(lease.id,lease.generation,lease.inputHash,data);for(const m of lease.snapshot.members)this.db.prepare('INSERT OR IGNORE INTO collection_diagnostic_inputs VALUES(?,?,?)').run(lease.id,lease.generation,m.recordingId);return true;
+ })}
+ onTranscriptInTx(recordingId){const c=this.forRecording(recordingId);if(!c||c.lifecycle!=='active')return;
+  const row=this.db.prepare('SELECT processing_mode FROM meetings WHERE id=?').get(recordingId);
+  if(row.processing_mode==='collections'||this.members(c.id).length>1)this.queueInTx(c.id);
+ }
+ onRetranscribeInTx(recordingId){const c=this.forRecording(recordingId);if(!c||c.lifecycle!=='active')return;this.db.prepare('UPDATE collections SET latest_revision=NULL,membership_epoch=membership_epoch+1 WHERE id=?').run(c.id);this.queueInTx(c.id);appendCollectionEventInTx(this.db,c.id,'meeting.collection.changed')}
+ projectLegacyInTx(recordingId){const c=this.forRecording(recordingId);if(!c||c.lifecycle!=='active')return;
+  if(this.members(c.id).length!==1){this.queueInTx(c.id);return}
+  const source=this.db.prepare('SELECT * FROM meetings WHERE id=?').get(recordingId);if(!source.transcript||!source.minutes)return;
+  const transcript={...JSON.parse(source.transcript),recordedAt:source.recorded_at,timeTrust:source.time_trust,captureReason:source.reason};
+  const members=[{recordingId,transcriptVersion:transcript.versionId}],inputHash=createHash('sha256').update(JSON.stringify(members)).digest('hex');
+  if(this.db.prepare("SELECT 1 FROM collection_revisions WHERE collection_id=? AND input_hash=? AND model_key='legacy'").get(c.id,inputHash))return;
+  const snapshot={snapshotId:randomUUID(),collectionId:c.id,revision:c.revision_counter+1,membershipEpoch:c.membership_epoch,members,inputHash};let minutes;
+  try{minutes=seedCollectionMinutes(JSON.parse(source.minutes),{recordingId,transcript,snapshot,machineVersion:source.generation})}catch{return}
+  this.db.prepare("INSERT INTO collection_revisions(collection_id,revision,snapshot_id,membership_epoch,input_hash,covered_count,model_key,minutes) VALUES(?,?,?,?,?,1,'legacy',?)").run(c.id,snapshot.revision,snapshot.snapshotId,c.membership_epoch,inputHash,JSON.stringify(minutes));
+  this.db.prepare('INSERT INTO collection_revision_inputs VALUES(?,?,0,?,?)').run(c.id,snapshot.revision,recordingId,transcript.versionId);
+  this.db.prepare('UPDATE collections SET revision_counter=?,latest_revision=? WHERE id=?').run(snapshot.revision,snapshot.revision,c.id);
+ }
 }

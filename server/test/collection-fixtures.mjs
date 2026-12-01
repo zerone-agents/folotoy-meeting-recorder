@@ -17,3 +17,8 @@ export function collectionFixture(t,options={}) {
  };
  return {store,addSource,path,close};
 }
+/** Valid SCR1 silence, with an exact duration, for real ASR-worker integration. */
+export function addAudioSource(store,id,{start=1796000000,duration=1,owner='device'}={}) {
+ const frames=Math.round(duration*50),audio=Buffer.alloc(96+frames*4);audio.write('SCR1');audio.writeUInt32LE(frames,20);for(let i=0;i<frames;i++){const p=96+i*4;audio[p]=3;audio[p+1]=0xf8;audio[p+2]=0xff;audio[p+3]=0xfe}
+ const digest=createHash('sha256').update(audio).digest('hex');store.create(owner,id);store.put(owner,id,0,audio,digest);store.finalize(owner,id,{count:1,bytes:audio.length,digest,reason:'user',recordedAt:start,timeTrust:'trusted'});return store.collections.forRecording(id);
+}
