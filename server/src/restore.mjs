@@ -1,3 +1,4 @@
+import {readCollectionSafety,restoreCollectionSafetyInTx,applyRestoredRetention} from './collections/restore.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { openSync, closeSync, unlinkSync, fsyncSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
@@ -23,6 +24,7 @@ export function restoreDatabase({backupPath, safetyPath, outputPath}) {
   source=new DatabaseSync(safety,{readOnly:true});source.exec('BEGIN');
   const safetyCheck=source.prepare('PRAGMA quick_check').all();if(safetyCheck.length!==1||Object.values(safetyCheck[0])[0]!=='ok')throw new Error('safety_integrity_failed');
   const subscriptionSnapshot=readSubscriptionSnapshot(source);
+  const collectionSafety=readCollectionSafety(source);
   if(source.prepare('PRAGMA foreign_key_check').all().length)throw new Error('safety_foreign_key_failed');
   const instance=source.prepare("SELECT value FROM service_metadata WHERE key='instance_id'").get()?.value;
   if(!instance)throw new Error('missing_safety_identity');
@@ -58,7 +60,7 @@ export function restoreDatabase({backupPath, safetyPath, outputPath}) {
   if(target.prepare("SELECT value FROM service_metadata WHERE key='instance_id'").get()?.value!==instance)throw new Error('database_identity_mismatch');
   target.close();target=undefined;
   // Upgrade only the isolated output copy, after verifying its service identity.
-  new MeetingStore(output).close();
+  new MeetingStore(output,{restoreMode:true}).close();
   target=new DatabaseSync(output);
   target.exec('PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; BEGIN IMMEDIATE');
   try {
@@ -138,9 +140,12 @@ export function restoreDatabase({backupPath, safetyPath, outputPath}) {
    target.exec('DELETE FROM devices');
    for(const device of devices){if(!device.revoked&&target.prepare('SELECT 1 FROM revoked_tokens WHERE token_hash=?').get(device.token_hash))throw new Error('active_credential_revoked');target.prepare('INSERT INTO devices(id,token_hash,revoked) VALUES(?,?,?)').run(device.id,device.token_hash,device.revoked);}
    if(target.prepare('PRAGMA foreign_key_check').all().length)throw new Error('restore_foreign_key_failed');
+   target.exec('DELETE FROM collection_outbox; DELETE FROM delivered_sources');
    restoreSubscriptionSnapshot(target,subscriptionSnapshot);
+   restoreCollectionSafetyInTx(target,collectionSafety);
    target.exec("UPDATE devices SET revoked=1 WHERE token_hash IN (SELECT token_hash FROM revoked_tokens); UPDATE meetings SET state=CASE state WHEN 'asr_running' THEN 'queued' ELSE 'minutes_queued' END, generation=generation+1, lease_token=NULL,lease_until=NULL,retry_at=0 WHERE state IN ('asr_running','minutes_running'); COMMIT");
   }catch(e){target.exec('ROLLBACK');throw e}
+  applyRestoredRetention(target,collectionSafety);
   const outputCheck=target.prepare('PRAGMA quick_check').all();if(outputCheck.length!==1||Object.values(outputCheck[0])[0]!=='ok')throw new Error('restore_integrity_failed');if(target.prepare('PRAGMA foreign_key_check').all().length)throw new Error('restore_foreign_key_failed');
   target.close();target=undefined;source.exec('COMMIT');source.close();source=undefined;
   const file=openSync(output,'r');try{fsyncSync(file)}finally{closeSync(file)}const parent=openSync(dirname(output),'r');try{fsyncSync(parent)}finally{closeSync(parent)}success=true;

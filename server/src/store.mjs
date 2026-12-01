@@ -65,6 +65,8 @@ export class MeetingStore {
     initializeSubscriptions(this.db);
     migrateCollections(this.db,{restoreMode});
     this.collections=new CollectionStore(this,{retentionSeconds});
+    if(restoreMode)return;
+    this.db.prepare("INSERT INTO service_metadata VALUES('collection_retention_seconds',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(retentionSeconds));
     // Complete deletions interrupted after the durable tombstone was written.
     this.deleteCursor=0;this.recoverDeletes();
     // Upgrade databases created before version history was introduced atomically.
