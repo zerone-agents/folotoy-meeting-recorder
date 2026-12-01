@@ -1,0 +1,54 @@
+name: Collections cross-service acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      cockpit_ref:
+        description: Reviewed weekly-cockpit commit SHA (40 hexadecimal characters)
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  cross-service:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: cockpit
+          POSTGRES_PASSWORD: cockpit_dev
+          POSTGRES_DB: cockpit
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd="pg_isready -U cockpit -d cockpit"
+          --health-interval=5s --health-timeout=3s --health-retries=20
+    env:
+      COLLECTION_TEST_DATABASE_URL: postgres://cockpit:cockpit_dev@localhost:5432/cockpit
+    steps:
+      - name: Require immutable receiver revision
+        env:
+          COCKPIT_REF: ${{ inputs.cockpit_ref }}
+        run: '[[ "$COCKPIT_REF" =~ ^[0-9a-fA-F]{40}$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          path: recorder
+      - uses: actions/checkout@v4
+        with:
+          repository: zerone-agent/weekly-cockpit
+          ref: ${{ inputs.cockpit_ref }}
+          path: cockpit
+          token: ${{ secrets.COCKPIT_READ_TOKEN || github.token }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            recorder/server/package-lock.json
+            cockpit/package-lock.json
+      - run: npm ci
+        working-directory: recorder/server
+      - run: npm ci
+        working-directory: cockpit
+      - name: Verify sender and receiver over local HTTP and PostgreSQL
+        run: node recorder/scripts/test-collection-cockpit.mjs --cockpit-dir cockpit

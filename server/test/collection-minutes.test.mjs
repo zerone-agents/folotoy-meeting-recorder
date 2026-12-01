@@ -45,3 +45,8 @@ test('cumulative runtime failure and validation diagnostics remain bounded and u
  await a.rejects(()=>createCollectionMinutesAdapter(host,'key')({previous:null,next:{recordingId:'r0',transcript:transcripts.get('r0')},snapshot:snapshot(1)},{transcripts,onFailure:x=>failures.push(x)}),/incomplete/);a.equal(failures.length,1);a.equal(failures[0].request.body.includes('key'),false);
  host.app.request=async()=>new Response('x'.repeat(1024*1024+1));await a.rejects(()=>createCollectionMinutesAdapter(host,'key')({previous:null,next:{recordingId:'r0',transcript:transcripts.get('r0')},snapshot:snapshot(1)},{transcripts,onFailure:x=>failures.push(x)}),/response_too_large/);a.equal(failures[1].response.truncated,true);
 });
+test('optional unknown deadlines normalize like standalone minutes without weakening evidence or keep checks',()=>{
+ const raw=first();raw.actions[0].due=null;const previous=validate(raw,1);a.equal(Object.hasOwn(previous.actions[0],'due'),false);
+ const next=structuredClone(previous);next.actions[0].due='  ';next.changes=[{itemId:'action1',action:'keep',targetIds:['action1']}];a.equal(Object.hasOwn(validate(next,2,previous).actions[0],'due'),false);
+ next.actions[0].due=42;a.throws(()=>validate(next,2,previous),/invalid_minutes/);
+});
