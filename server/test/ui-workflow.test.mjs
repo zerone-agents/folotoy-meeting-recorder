@@ -8,12 +8,12 @@ test('results page loads literal meeting text and requires confirmation for dele
 });
 test('list shows recording time to the minute while detail warns about incomplete recording and damaged audio',async()=>{const admin='a'.repeat(40),s=new MeetingStore(':memory:');s.create('d','m');s.db.prepare("UPDATE meetings SET state='failed',reason='interrupted',chunks=1,bytes=5,digest=?,recorded_at=?,time_trust='trusted' WHERE id='m'").run('a'.repeat(64),Math.floor(new Date(2026,10,30,16,52,5).getTime()/1000));const app=createMeetingRouter(s,{adminToken:admin}),html=await meetingUi().text(),script=html.match(/<script>([\s\S]*?)<\/script>/)[1],ids=Object.fromEntries(['token','status','list','detail','more','load','pending'].map(x=>[x,new Element()]));ids.token.value=admin;const context={document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag)},location:{href:'https://local/meeting-service/ui'},URL,confirm:()=>false,setTimeout,fetch:(url,options)=>app.request(new URL(url).pathname.replace('/meeting-service','')+new URL(url).search,options)};runInNewContext(script,context);await ids.load.click();const row=ids.list.children[0].children[0];a.equal(row.children[1].textContent,'处理失败 · 11/30 16:52');a.equal(row.title,'11/30 16:52');a.doesNotMatch(row.textContent,/录音不完整/);await ids.list.children[0].children[0].click();a.ok(ids.detail.children.some(x=>x.role==='alert'&&x.textContent.includes('录音不完整')));a.ok(ids.detail.children.some(x=>x.role==='alert'&&x.textContent.includes('音频校验失败')));s.close()});
 
-test('copying a single-digit month and day from the sidebar finds the meeting through the search API',async()=>{
+test('copying trusted, unverified, and uncalibrated sidebar times searches the same displayed text',async()=>{
  const store=new MeetingStore(':memory:'),admin='date-search-test';
  try{
-  for(const [id,day,trust] of [['target',5,'trusted'],['other',6,'trusted'],['unknown',5,'uncalibrated']]){
+  for(const [id,day,trust] of [['target',5,'trusted'],['unverified',5,'unverified'],['other',6,'trusted'],['unknown',5,'uncalibrated'],['missing',null,'unverified']]){
    store.create('d',id);
-   store.db.prepare("UPDATE meetings SET state='completed',minutes=?,recorded_at=?,time_trust=? WHERE id=?").run(JSON.stringify({meeting:{topic:'项目讨论'}}),Date.UTC(2026,0,day,1,3,59)/1000,trust,id);
+   store.db.prepare("UPDATE meetings SET state='completed',minutes=?,recorded_at=?,time_trust=? WHERE id=?").run(JSON.stringify({meeting:{topic:'项目讨论'}}),day===null?null:Date.UTC(2026,0,day,1,3,59)/1000,trust,id);
   }
   const app=createMeetingRouter(store,{adminToken:admin});
   const script=(await meetingUi().text()).match(/<script>([\s\S]*?)<\/script>/)[1];
@@ -29,14 +29,18 @@ test('copying a single-digit month and day from the sidebar finds the meeting th
    return app.request(requestUrl.pathname.replace('/meeting-service','')+requestUrl.search,options);
   }};
   runInNewContext(script,context);await ids.load.click();
-  a.equal(ids.status.textContent,'');a.equal(ids.list.children.length,3);
-  const row=ids.list.children.map(item=>item.children[0]).find(item=>item['data-meeting-id']==='target');
-  const visibleTime=row.title;
-  a.equal(visibleTime,'01/05 09:03');a.ok(row.children[1].textContent.endsWith(visibleTime));
-  ids.search.value=visibleTime;await ids.load.click();
-  a.equal(ids.status.textContent,'');a.equal(lastQuery.get('search'),visibleTime);a.equal(lastQuery.get('utcOffset'),'480');
-  a.deepEqual(ids.list.children.map(item=>item.children[0]['data-meeting-id']),['target']);
-  a.equal(ids['page-info'].textContent,'1 条 · 1 / 1');
+  a.equal(ids.status.textContent,'');a.equal(ids.list.children.length,5);
+  const rows=new Map(ids.list.children.map(item=>{const row=item.children[0];return [row['data-meeting-id'],row]}));
+  for(const [id,text] of [['target','01/05 09:03'],['unverified','未验证 · 01/05 09:03'],['unknown','录音时间未校准'],['missing','录音时间未校准']]){
+   a.equal(rows.get(id).title,text);a.ok(rows.get(id).children[1].textContent.endsWith(text));
+  }
+  for(const [sourceId,expected] of [['unverified',['unverified']],['target',['unverified','target']],['unknown',['missing','unknown']]]){
+   const visibleTime=rows.get(sourceId).title;
+   ids.search.value=visibleTime;await ids.load.click();
+   a.equal(ids.status.textContent,'');a.equal(lastQuery.get('search'),visibleTime);a.equal(lastQuery.get('utcOffset'),'480');
+   a.deepEqual(ids.list.children.map(item=>item.children[0]['data-meeting-id']),expected,visibleTime);
+   a.equal(ids['page-info'].textContent,expected.length+' 条 · 1 / 1');
+  }
  }finally{store.close()}
 });
 
