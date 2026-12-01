@@ -1,3 +1,4 @@
+import {collectionPage,collectionDetail,collectionVersions,saveCollectionEdit,renameCollection,retryCollection,removeCollection} from './admin.mjs';
 import {inLifecycleTransaction,databaseNow,startRetentionInTx} from '../recording-lifecycle.mjs';
 import {validateCollectionMinutes,seedCollectionMinutes} from './minutes.mjs';
 import {randomUUID,createHash} from 'node:crypto';
@@ -8,6 +9,13 @@ const fail=code=>{const e=Error(code);e.code=code;throw e};
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export class CollectionStore {
  constructor(meetingStore,{retentionSeconds=0}={}){this.store=meetingStore;this.db=meetingStore.db;this.retentionSeconds=retentionSeconds}
+ page(query){return collectionPage(this,query)}
+ detail(id,options){return collectionDetail(this,id,options)}
+ versions(id){return collectionVersions(this,id)}
+ saveEdit(id,body){return saveCollectionEdit(this,id,body)}
+ rename(id,body){return renameCollection(this,id,body)}
+ retryWork(id,body){return retryCollection(this,id,body)}
+ remove(id,body){return removeCollection(this,id,body)}
  mode(){return this.db.prepare("SELECT value FROM service_metadata WHERE key='collections_mode'").get().value}
  get(id){const row=this.db.prepare('SELECT * FROM collections WHERE id=?').get(id);if(!row)fail('not_found');return row}
  members(id){const read=()=>{const rows=this.db.prepare('SELECT m.*,cm.ordinal FROM collection_members cm JOIN meetings m ON m.id=cm.recording_id WHERE cm.collection_id=? ORDER BY cm.ordinal').all(id);this.store.live(rows.map(r=>r.id),()=>{});return rows};return inLifecycleTransaction(this.db)?read():this.store.tx(read)}
