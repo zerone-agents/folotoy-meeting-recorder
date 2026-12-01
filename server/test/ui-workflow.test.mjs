@@ -6,14 +6,50 @@ test('results page loads literal meeting text and requires confirmation for dele
  const context={document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag)},location:{href:'https://local/meeting-service/ui'},URL,confirm:()=>confirmed,setTimeout,fetch:(url,options)=>app.request(new URL(url).pathname.replace('/meeting-service','')+new URL(url).search,options)};
  runInNewContext(script,context);await ids.load.click();a.equal(ids.list.children.length,1);await ids.list.children[0].children[0].click();a.match(ids.detail.children.find(x=>x.className==='detail-columns').children[0].children.find(x=>x.tag==='pre').textContent,/<script>bad\(\)<\/script>/);const remove=ids.detail.children.find(x=>x.textContent==='删除会议');await remove.click();a.equal(s.adminGet('m').state,'failed');confirmed=true;await remove.click();a.throws(()=>s.adminGet('m'),/not_found/);s.close();
 });
-test('result page visibly warns about incomplete recording and damaged server audio',async()=>{const admin='a'.repeat(40),s=new MeetingStore(':memory:');s.create('d','m');s.db.prepare("UPDATE meetings SET state='failed',reason='interrupted',chunks=1,bytes=5,digest=? WHERE id='m'").run('a'.repeat(64));const app=createMeetingRouter(s,{adminToken:admin}),html=await meetingUi().text(),script=html.match(/<script>([\s\S]*?)<\/script>/)[1],ids=Object.fromEntries(['token','status','list','detail','more','load','pending'].map(x=>[x,new Element()]));ids.token.value=admin;const context={document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag)},location:{href:'https://local/meeting-service/ui'},URL,confirm:()=>false,setTimeout,fetch:(url,options)=>app.request(new URL(url).pathname.replace('/meeting-service','')+new URL(url).search,options)};runInNewContext(script,context);await ids.load.click();a.match(ids.list.children[0].children[0].textContent,/录音不完整/);await ids.list.children[0].children[0].click();a.ok(ids.detail.children.some(x=>x.role==='alert'&&x.textContent.includes('录音不完整')));a.ok(ids.detail.children.some(x=>x.role==='alert'&&x.textContent.includes('音频校验失败')));s.close()});
+test('list shows recording time to the minute while detail warns about incomplete recording and damaged audio',async()=>{const admin='a'.repeat(40),s=new MeetingStore(':memory:');s.create('d','m');s.db.prepare("UPDATE meetings SET state='failed',reason='interrupted',chunks=1,bytes=5,digest=?,recorded_at=?,time_trust='trusted' WHERE id='m'").run('a'.repeat(64),Math.floor(new Date(2026,10,30,16,52,5).getTime()/1000));const app=createMeetingRouter(s,{adminToken:admin}),html=await meetingUi().text(),script=html.match(/<script>([\s\S]*?)<\/script>/)[1],ids=Object.fromEntries(['token','status','list','detail','more','load','pending'].map(x=>[x,new Element()]));ids.token.value=admin;const context={document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag)},location:{href:'https://local/meeting-service/ui'},URL,confirm:()=>false,setTimeout,fetch:(url,options)=>app.request(new URL(url).pathname.replace('/meeting-service','')+new URL(url).search,options)};runInNewContext(script,context);await ids.load.click();const row=ids.list.children[0].children[0];a.equal(row.children[1].textContent,'处理失败 · 11/30 16:52');a.equal(row.title,'11/30 16:52');a.doesNotMatch(row.textContent,/录音不完整/);await ids.list.children[0].children[0].click();a.ok(ids.detail.children.some(x=>x.role==='alert'&&x.textContent.includes('录音不完整')));a.ok(ids.detail.children.some(x=>x.role==='alert'&&x.textContent.includes('音频校验失败')));s.close()});
+
+test('copying trusted, unverified, and uncalibrated sidebar times searches the same displayed text',async()=>{
+ const store=new MeetingStore(':memory:'),admin='date-search-test';
+ try{
+  for(const [id,day,trust] of [['target',5,'trusted'],['unverified',5,'unverified'],['other',6,'trusted'],['unknown',5,'uncalibrated'],['missing',null,'unverified']]){
+   store.create('d',id);
+   store.db.prepare("UPDATE meetings SET state='completed',minutes=?,recorded_at=?,time_trust=? WHERE id=?").run(JSON.stringify({meeting:{topic:'项目讨论'}}),day===null?null:Date.UTC(2026,0,day,1,3,59)/1000,trust,id);
+  }
+  const app=createMeetingRouter(store,{adminToken:admin});
+  const script=(await meetingUi().text()).match(/<script>([\s\S]*?)<\/script>/)[1];
+  const names=['token','status','list','detail','more','load','pending','search','page-size','page-info','previous-page','next-page'];
+  const ids=Object.fromEntries(names.map(id=>[id,new Element()]));ids.token.value=admin;
+  class BrowserDate extends Date{
+   getTimezoneOffset(){return -480}
+   toLocaleString(locale,options){return super.toLocaleString(locale,{...options,timeZone:'Asia/Shanghai'})}
+  }
+  let lastQuery;
+  const context={document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag)},location:{href:'https://local/meeting-service/ui'},URL,Date:BrowserDate,setTimeout,fetch:(url,options)=>{
+   const requestUrl=new URL(url);lastQuery=requestUrl.searchParams;
+   return app.request(requestUrl.pathname.replace('/meeting-service','')+requestUrl.search,options);
+  }};
+  runInNewContext(script,context);await ids.load.click();
+  a.equal(ids.status.textContent,'');a.equal(ids.list.children.length,5);
+  const rows=new Map(ids.list.children.map(item=>{const row=item.children[0];return [row['data-meeting-id'],row]}));
+  for(const [id,text] of [['target','01/05 09:03'],['unverified','未验证 · 01/05 09:03'],['unknown','录音时间未校准'],['missing','录音时间未校准']]){
+   a.equal(rows.get(id).title,text);a.ok(rows.get(id).children[1].textContent.endsWith(text));
+  }
+  for(const [sourceId,expected] of [['unverified',['unverified']],['target',['unverified','target']],['unknown',['missing','unknown']]]){
+   const visibleTime=rows.get(sourceId).title;
+   ids.search.value=visibleTime;await ids.load.click();
+   a.equal(ids.status.textContent,'');a.equal(lastQuery.get('search'),visibleTime);a.equal(lastQuery.get('utcOffset'),'480');
+   a.deepEqual(ids.list.children.map(item=>item.children[0]['data-meeting-id']),expected,visibleTime);
+   a.equal(ids['page-info'].textContent,expected.length+' 条 · 1 / 1');
+  }
+ }finally{store.close()}
+});
 
 test('management page reports pending cleanup without exposing its contents',async()=>{const admin='a'.repeat(40),s=new MeetingStore(':memory:');try{s.create('d','pending');s.beginDelete('d','pending');const app=createMeetingRouter(s,{adminToken:admin}),html=await meetingUi().text(),script=html.match(/<script>([\s\S]*?)<\/script>/)[1],ids=Object.fromEntries(['token','status','list','detail','more','load','pending'].map(x=>[x,new Element()]));ids.token.value=admin;const context={document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag)},location:{href:'https://local/meeting-service/ui'},URL,confirm:()=>false,setTimeout,fetch:(url,options)=>app.request(new URL(url).pathname.replace('/meeting-service','')+new URL(url).search,options)};runInNewContext(script,context);await ids.load.click();a.match(ids.pending.textContent,/pending/);a.match(ids.pending.textContent,/尚未完成/);a.equal(ids.list.children.length,0);s.finishDelete('pending');await ids.load.click();a.equal(ids.pending.textContent,'')}finally{s.close()}});
 test('late meeting responses cannot replace a newer selection or redisplay a deleted meeting',async()=>{
  const admin='a'.repeat(40),s=new MeetingStore(':memory:');try{
   s.create('d','old');s.create('d','new');const app=createMeetingRouter(s,{adminToken:admin}),html=await meetingUi().text(),script=html.match(/<script>([\s\S]*?)<\/script>/)[1],ids=Object.fromEntries(['token','status','list','detail','more','load','pending'].map(x=>[x,new Element()]));ids.token.value=admin;
   let release,hold=false;const context={document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag)},location:{href:'https://local/meeting-service/ui'},URL,confirm:()=>true,setTimeout,fetch:async(url,options)=>{const path=new URL(url).pathname.replace('/meeting-service','')+new URL(url).search;const response=await app.request(path,options);if(hold&&path==='/admin/meetings/old/result')await new Promise(resolve=>release=resolve);return response}};
-  runInNewContext(script,context);await ids.load.click();const button=id=>ids.list.children.map(x=>x.children[0]).find(x=>x.title===id);
+  runInNewContext(script,context);await ids.load.click();const button=id=>ids.list.children.map(x=>x.children[0]).find(x=>x['data-meeting-id']===id);
   hold=true;const oldView=button('old').click();while(!release)await new Promise(resolve=>setTimeout(resolve,0));await button('new').click();release();await oldView;a.equal(ids.detail.children[0].title,'new');
   hold=false;await button('old').click();const remove=ids.detail.children.find(x=>x.textContent==='删除会议');hold=true;release=null;const stale=button('old').click();while(!release)await new Promise(resolve=>setTimeout(resolve,0));await remove.click();release();await stale;a.equal(ids.detail.children.length,0);a.throws(()=>s.adminGet('old'),/not_found/);
  }finally{s.close()}
@@ -22,14 +58,14 @@ test('late deletion response does not clear a different selected meeting',async(
  const admin='a'.repeat(40),s=new MeetingStore(':memory:');try{
   s.create('d','old');s.create('d','new');const app=createMeetingRouter(s,{adminToken:admin}),html=await meetingUi().text(),script=html.match(/<script>([\s\S]*?)<\/script>/)[1],ids=Object.fromEntries(['token','status','list','detail','more','load','pending'].map(x=>[x,new Element()]));ids.token.value=admin;let release;
   const context={document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag)},location:{href:'https://local/meeting-service/ui'},URL,confirm:()=>true,setTimeout,fetch:async(url,options)=>{const path=new URL(url).pathname.replace('/meeting-service','')+new URL(url).search;const response=await app.request(path,options);if(path==='/admin/meetings/old'&&options.method==='DELETE')await new Promise(resolve=>release=resolve);return response}};
-  runInNewContext(script,context);await ids.load.click();const button=id=>ids.list.children.map(x=>x.children[0]).find(x=>x.title===id);await button('old').click();const deleting=ids.detail.children.find(x=>x.textContent==='删除会议').click();while(!release)await new Promise(resolve=>setTimeout(resolve,0));await button('new').click();release();await deleting;a.equal(ids.detail.children[0].title,'new');
+  runInNewContext(script,context);await ids.load.click();const button=id=>ids.list.children.map(x=>x.children[0]).find(x=>x['data-meeting-id']===id);await button('old').click();const deleting=ids.detail.children.find(x=>x.textContent==='删除会议').click();while(!release)await new Promise(resolve=>setTimeout(resolve,0));await button('new').click();release();await deleting;a.equal(ids.detail.children[0].title,'new');
  }finally{s.close()}
 });
 test('late retry response does not replace a newer selected meeting',async()=>{
  const admin='a'.repeat(40),s=new MeetingStore(':memory:');try{
   s.create('d','old');s.create('d','new');s.db.prepare("UPDATE meetings SET state='failed',failed_stage='queued' WHERE id='old'").run();const app=createMeetingRouter(s,{adminToken:admin}),html=await meetingUi().text(),script=html.match(/<script>([\s\S]*?)<\/script>/)[1],ids=Object.fromEntries(['token','status','list','detail','more','load','pending'].map(x=>[x,new Element()]));ids.token.value=admin;let release;
   const context={document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag)},location:{href:'https://local/meeting-service/ui'},URL,confirm:()=>true,setTimeout,fetch:async(url,options)=>{const path=new URL(url).pathname.replace('/meeting-service','')+new URL(url).search;const response=await app.request(path,options);if(path==='/admin/meetings/old/retry')await new Promise(resolve=>release=resolve);return response}};
-  runInNewContext(script,context);await ids.load.click();const button=id=>ids.list.children.map(x=>x.children[0]).find(x=>x.title===id);await button('old').click();const retry=ids.detail.children.find(x=>x.textContent==='重试处理').click();while(!release)await new Promise(resolve=>setTimeout(resolve,0));await button('new').click();release();await retry;a.equal(ids.detail.children[0].title,'new');
+  runInNewContext(script,context);await ids.load.click();const button=id=>ids.list.children.map(x=>x.children[0]).find(x=>x['data-meeting-id']===id);await button('old').click();const retry=ids.detail.children.find(x=>x.textContent==='重试处理').click();while(!release)await new Promise(resolve=>setTimeout(resolve,0));await button('new').click();release();await retry;a.equal(ids.detail.children[0].title,'new');
  }finally{s.close()}
 });
 test('meeting detail offers share dialog with safe defaults',async()=>{const admin='a'.repeat(40),s=new MeetingStore(':memory:');try{s.create('d','m');s.db.prepare("UPDATE meetings SET state='completed',minutes=? WHERE id='m'").run(JSON.stringify({summary:'hello'}));const app=createMeetingRouter(s,{adminToken:admin}),html=await meetingUi().text(),script=html.match(/<script>([\s\S]*?)<\/script>/)[1],ids=Object.fromEntries(['token','status','list','detail','more','load','pending'].map(x=>[x,new Element()]));ids.token.value=admin;const context={document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag)},location:{href:'https://local/meeting-service/ui'},URL,confirm:()=>false,setTimeout,fetch:(url,options)=>app.request(new URL(url).pathname.replace('/meeting-service',''),options)};runInNewContext(script,context);await ids.load.click();await ids.list.children[0].children[0].click();a.ok(ids.detail.children.some(x=>x.textContent==='分享'));a.match(html,/分享设置/);a.match(html,/value="7"/)}finally{s.close()}});
