@@ -10,6 +10,10 @@ export function appendCollectionEventInTx(db,collectionId,event,details={}) {
  db.prepare('INSERT INTO collection_events(event_id,collection_id,source_version,event,details) VALUES(?,?,?,?,?)').run(eventId,collectionId,version,event,JSON.stringify(body));
  // Lifecycle notifications must reach every receiver that could have stored this source.
  db.prepare("INSERT OR IGNORE INTO collection_outbox(event_id,subscription_id) SELECT ?,subscription_id FROM delivered_sources WHERE source_type='collection' AND source_id=?").run(eventId,collectionId);
+ if(event==='meeting.minutes.completed'||event==='meeting.collection.changed'){
+  db.prepare("INSERT OR IGNORE INTO collection_outbox(event_id,subscription_id) SELECT ?,id FROM meeting_subscriptions WHERE status='approved' AND collection_mode='collections' AND collection_capability=1").run(eventId);
+  for(const ref of details.supersedes??[])if(ref.sourceType==='recording')db.prepare('INSERT OR IGNORE INTO superseded_recordings VALUES(?,?)').run(ref.id,collectionId);
+ }
  return {eventId,sourceVersion:version,revokedThroughVersion:floor};
 }
 export function appendRecordingDeletedInTx(db,recordingId) {

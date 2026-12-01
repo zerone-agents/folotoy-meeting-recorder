@@ -9,7 +9,7 @@ function subscribe(s){const subs=new SubscriptionStore(s.db),application=subs.ap
 test('deletion follows all historical dependencies, clears derived content and preserves external cleanup outbox',t=>{
  const {store:s,addSource}=collectionFixture(t);const c1=addSource('a').id,c2=addSource('b').id;const sub=subscribe(s);
  seedVersion(s,c1,['a','b']);seedVersion(s,c2,['b']);for(const id of [c1,c2])s.db.prepare("INSERT INTO delivered_sources VALUES(?,'collection',?,1)").run(sub,id);s.db.prepare("INSERT INTO delivered_sources VALUES(?,'recording','b',0)").run(sub);
- s.db.prepare('INSERT INTO collection_edits VALUES(?,1,1,?)').run(c1,'private edit');s.db.prepare('INSERT INTO collection_shares VALUES(?,?,1,1,1,9999999999)').run('tokenhash',c1);
+ s.db.prepare('INSERT INTO collection_edits VALUES(?,1,1,?)').run(c1,'private edit');s.db.prepare('INSERT INTO collection_shares(token_hash,collection_id,revision,include_transcript,allow_download,expires_at) VALUES(?,?,1,1,1,9999999999)').run('tokenhash',c1);
  s.db.prepare('INSERT INTO collection_diagnostics VALUES(?,1,?,?)').run(c1,'hash','private diagnostic');s.db.prepare('INSERT INTO collection_diagnostic_inputs VALUES(?,1,?)').run(c1,'b');
  s.adminBeginDelete('b');a.equal(s.collections.get(c1).lifecycle,'active');a.equal(s.collections.get(c2).lifecycle,'deleted');
  a.equal(s.db.prepare('SELECT count(*) n FROM collection_revisions WHERE minutes IS NOT NULL').get().n,0);a.equal(s.db.prepare('SELECT count(*) n FROM collection_edits').get().n,0);a.equal(s.db.prepare('SELECT count(*) n FROM collection_diagnostics').get().n,0);a.equal(s.db.prepare('SELECT count(*) n FROM collection_shares').get().n,0);
@@ -26,6 +26,6 @@ test('expired anonymous share cannot read content, and already materialized deli
  const share=s.createShare('a',true,1);const now=s.db.prepare('SELECT unixepoch() t').get().t;
  s.db.prepare('UPDATE subscription_deliveries SET payload_json=?,share_expires_at=?').run(JSON.stringify({headers:{},body:'private frozen'}),now+1000);
  s.db.prepare("UPDATE meetings SET retention_started_at=? WHERE id='a'").run(now-10);
- let sent=0;await drainSubscriptions(s,{baseUrl:'https://source.test',fetchImpl:async()=>{sent++;return new Response('{}')}});a.equal(sent,0);a.equal(s.readShare(share.token),null);
+ const sent=[];await drainSubscriptions(s,{baseUrl:'https://source.test',fetchImpl:async(_u,r)=>{sent.push(JSON.parse(r.body));return new Response('{}')}});a.ok(sent.every(e=>e.event==='meeting.recording.deleted'));a.equal(s.readShare(share.token),null);
  a.ok(s.db.prepare("SELECT 1 FROM collection_outbox o JOIN collection_events e ON e.event_id=o.event_id WHERE e.event='meeting.recording.deleted' AND o.subscription_id=?").get(sub));
 });

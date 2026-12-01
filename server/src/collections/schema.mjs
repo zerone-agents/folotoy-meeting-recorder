@@ -64,6 +64,12 @@ export function migrateCollections(db,{restoreMode=false}={}) {
     source_id TEXT NOT NULL, highest_version INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(subscription_id,source_type,source_id));
   `);
+  const shareColumns=new Set(db.prepare('PRAGMA table_info(collection_shares)').all().map(x=>x.name));
+  if(!shareColumns.has('markdown'))db.exec('ALTER TABLE collection_shares ADD COLUMN markdown TEXT');
+  const subColumns=new Set(db.prepare('PRAGMA table_info(meeting_subscriptions)').all().map(x=>x.name));
+  if(!subColumns.has('collection_mode'))db.exec("ALTER TABLE meeting_subscriptions ADD COLUMN collection_mode TEXT NOT NULL DEFAULT 'legacy' CHECK(collection_mode IN ('legacy','collections'))");
+  if(!subColumns.has('collection_capability'))db.exec("ALTER TABLE meeting_subscriptions ADD COLUMN collection_capability INTEGER NOT NULL DEFAULT 0 CHECK(collection_capability IN (0,1))");
+  db.exec("CREATE TABLE IF NOT EXISTS superseded_recordings(recording_id TEXT PRIMARY KEY REFERENCES meetings(id),collection_id TEXT NOT NULL REFERENCES collections(id))");
   db.prepare("INSERT OR IGNORE INTO service_metadata VALUES('collections_mode','off')").run();
   db.prepare("INSERT OR IGNORE INTO service_metadata VALUES('collection_schema','1')").run();
   db.prepare("INSERT OR IGNORE INTO service_metadata VALUES('collection_migrated_at',CAST(unixepoch() AS TEXT))").run();
