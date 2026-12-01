@@ -1,3 +1,4 @@
+import {inLifecycleTransaction} from '../recording-lifecycle.mjs';
 import {randomUUID} from 'node:crypto';
 import {groupRecordings} from './grouping.mjs';
 import {createSingletonInTx} from './schema.mjs';
@@ -8,7 +9,7 @@ export class CollectionStore {
  constructor(meetingStore,{retentionSeconds=0}={}){this.store=meetingStore;this.db=meetingStore.db;this.retentionSeconds=retentionSeconds}
  mode(){return this.db.prepare("SELECT value FROM service_metadata WHERE key='collections_mode'").get().value}
  get(id){const row=this.db.prepare('SELECT * FROM collections WHERE id=?').get(id);if(!row)fail('not_found');return row}
- members(id){return this.db.prepare('SELECT m.*,cm.ordinal FROM collection_members cm JOIN meetings m ON m.id=cm.recording_id WHERE cm.collection_id=? ORDER BY cm.ordinal').all(id)}
+ members(id){const read=()=>{const rows=this.db.prepare('SELECT m.*,cm.ordinal FROM collection_members cm JOIN meetings m ON m.id=cm.recording_id WHERE cm.collection_id=? ORDER BY cm.ordinal').all(id);this.store.live(rows.map(r=>r.id),()=>{});return rows};return inLifecycleTransaction(this.db)?read():this.store.tx(read)}
  forRecording(id){return this.db.prepare('SELECT c.* FROM collections c JOIN collection_members m ON m.collection_id=c.id WHERE m.recording_id=?').get(id)??null}
  acceptInTx(id){const mode=this.mode()==='on'?'collections':'legacy';this.db.prepare('UPDATE meetings SET processing_mode=?,grouping_pending=? WHERE id=?').run(mode,mode==='collections'?1:0,id);return createSingletonInTx(this.db,id)}
  setDuration(id,seconds){if(!Number.isFinite(seconds)||seconds<=0||seconds>1800)fail('invalid_duration');return this.store.tx(()=>{
@@ -19,6 +20,7 @@ export class CollectionStore {
  reconcileOwner(owner){return this.store.tx(()=>{
   const pending=this.db.prepare("SELECT 1 FROM meetings WHERE owner=? AND processing_mode='collections' AND grouping_pending=1 AND duration_ms IS NOT NULL AND state NOT IN ('uploading','deleting','deleted','cancelled')").get(owner);if(!pending)return {affectedCollectionIds:[],createdCollectionIds:[],retiredCollectionIds:[]};
   const records=this.db.prepare("SELECT m.*,c.manual_managed FROM meetings m JOIN collection_members cm ON cm.recording_id=m.id JOIN collections c ON c.id=cm.collection_id WHERE m.owner=? AND c.lifecycle='active' AND m.state NOT IN ('uploading','deleted','deleting','cancelled') ORDER BY m.rowid").all(owner);
+  this.store.live(records.map(r=>r.id),()=>{});
   const groups=groupRecordings(records).filter(g=>!records.find(r=>r.id===g.recordingIds[0]).manual_managed).map(g=>g.recordingIds);
   const result=this.replaceGroupsInTx(groups,false);
   this.db.prepare('UPDATE meetings SET grouping_pending=0 WHERE owner=? AND duration_ms IS NOT NULL').run(owner);return result;
@@ -32,6 +34,7 @@ export class CollectionStore {
    if(!Array.isArray(groups)||!equal(groups.flat().slice().sort(),ids.slice().sort()))fail('invalid_membership_change');
   }
   if(!Array.isArray(groups)||!groups.length||groups.some(g=>!Array.isArray(g)||!g.length||g.some(id=>typeof id!=='string'))||new Set(groups.flat()).size!==groups.flat().length)fail('invalid_membership_change');
+  this.store.live(groups.flat(),()=>{});
   const sources=groups.flat().map(id=>{const row=this.db.prepare("SELECT * FROM meetings WHERE id=? AND state NOT IN ('uploading','deleted','deleting','cancelled')").get(id);if(!row)fail('not_found');return row});
   if(new Set(sources.map(x=>x.owner)).size!==1)fail('owner_mismatch');
   const current=[...new Set(sources.map(x=>this.forRecording(x.id)?.id))];if(current.includes(undefined))fail('conflict');

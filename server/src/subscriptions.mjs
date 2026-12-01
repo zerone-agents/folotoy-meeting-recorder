@@ -177,10 +177,11 @@ export function queueSubscriptionDeliveries(db, meetingId, generation, now = Mat
 }
 
 function materializeDelivery(store, row, baseUrl, now) {
-  return store.tx(() => {
+  return store.live([row.meeting_id],() => {
     const existing = store.db.prepare('SELECT payload_json,share_expires_at FROM subscription_deliveries WHERE event_id=?').get(row.event_id);
     const subscription = store.db.prepare("SELECT * FROM meeting_subscriptions WHERE id=? AND status='approved'").get(row.subscription_id);
     if (!subscription) return null;
+    store.db.prepare("INSERT OR IGNORE INTO delivered_sources(subscription_id,source_type,source_id) VALUES(?,'recording',?)").run(row.subscription_id,row.meeting_id);
     if (existing?.payload_json) {
       const saved = JSON.parse(existing.payload_json);
       return { channel: subscription.channel, callbackUrl: subscription.callback_url, headers: saved.headers, body: saved.body, shareExpiresAt: existing.share_expires_at };
@@ -214,7 +215,7 @@ async function sendMaterialized(materialized, fetchImpl, timeoutMs) {
 }
 
 async function deliver(store, baseUrl, row, fetchImpl, timeoutMs, now) {
-  const delivery = materializeDelivery(store, row, baseUrl, now());
+  let delivery;try{delivery=materializeDelivery(store,row,baseUrl,now())}catch(e){if(['content_unavailable','not_found'].includes(e.code))return;throw e}
   if (!delivery) {
     store.db.prepare('DELETE FROM subscription_deliveries WHERE event_id=?').run(row.event_id);
     return;

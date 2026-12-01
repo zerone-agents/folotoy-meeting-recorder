@@ -33,7 +33,7 @@ let cert,key;if(!httpMode){cert=readFileSync(required('MEETING_TLS_CERT'));key=r
 process.umask(0o077);
 const {db}=prepareDataDirectory(process.env.MEETING_DATA_DIR??'./.data');
 const serviceLock=acquireServiceLock(db);
-const store=new MeetingStore(db,{storageLimitBytes});
+const store=new MeetingStore(db,{storageLimitBytes,retentionSeconds});
 /* Before first provisioning the public endpoint returns unavailable. A
  * 30-day restart allowance is fixed and stored with the signing key. */
 const timeKeys=new TimeKeyStore(store.db,{maxForwardSeconds:30*86400});
