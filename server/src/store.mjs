@@ -1,4 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
+import {migrateCollections,backfillCollectionsInTx} from './collections/schema.mjs';
+import {CollectionStore} from './collections/store.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {tombstoneMetadataClean} from './tombstone.mjs';
 import {renderMinutesMarkdown,containsReviewNotices} from './markdown-minutes.mjs';
@@ -59,6 +61,8 @@ export class MeetingStore {
       if(current==='1'){this.db.exec("ALTER TABLE meeting_shares ADD COLUMN allow_download INTEGER NOT NULL DEFAULT 0 CHECK(allow_download IN (0,1)); UPDATE service_metadata SET value='2' WHERE key='share_schema'");validateShareSchema(this.db,2);}
     });
     initializeSubscriptions(this.db);
+    migrateCollections(this.db);
+    this.collections=new CollectionStore(this);
     // Complete deletions interrupted after the durable tombstone was written.
     this.deleteCursor=0;this.recoverDeletes();
     // Upgrade databases created before version history was introduced atomically.
@@ -72,6 +76,7 @@ export class MeetingStore {
           this.db.prepare('INSERT INTO minutes_versions(meeting_id,generation,transcript_version,data) VALUES(?,?,?,?)').run(row.id,row.generation,transcript.versionId,row.minutes);
         }
       }
+      backfillCollectionsInTx(this.db);
     });
   }
   reviewSnapshot(m,edit){
@@ -154,7 +159,7 @@ export class MeetingStore {
   }); }
   chunkWindow(owner,id,first,token) { if(!Number.isSafeInteger(first)||first<0||first>8191||first%16!==0)fail('invalid');return this.tx(()=>{this.authorize(owner,token);const m=this.owned(owner,id);if(m.state==='cancelled')fail('conflict');const chunks=this.db.prepare('SELECT seq,digest,data FROM chunks WHERE meeting_id=? AND seq>=? AND seq<? ORDER BY seq').all(id,first,first+16).map(row=>({seq:row.seq,digest:row.digest,size:row.data.length,valid:hash(row.data)===row.digest}));return {id:m.id,first,chunks};}); }
   list(owner,id,token,validateAudio) { return this.tx(()=>{this.authorize(owner,token);const m=this.owned(owner,id);if(m.chunks!==null){const audio=this.checkedAudio(id,m);if(validateAudio)validateAudio(audio);}const chunks=this.db.prepare('SELECT seq,digest,data FROM chunks WHERE meeting_id=? ORDER BY seq').all(id).map(row=>({seq:row.seq,digest:row.digest,size:row.data.length,valid:hash(row.data)===row.digest}));return {id:m.id,state:m.state,committed:m.chunks!==null,manifest:m.chunks!==null?receipt(m):null,chunks};}); }
-  finalize(owner,id,manifest,token,validateAudio) { const {count,bytes,digest,reason,recordedAt=null,timeTrust='uncalibrated'}=manifest??{}; if(!['trusted','unverified','uncalibrated'].includes(timeTrust)||(recordedAt!==null&&(!Number.isSafeInteger(recordedAt)||recordedAt<946684800||recordedAt>4102444800))||(timeTrust==='trusted'&&recordedAt===null))fail('invalid');if(!Number.isSafeInteger(count)||count<1||count>100000||!Number.isSafeInteger(bytes)||bytes<1||bytes>20000000||!/^[a-f0-9]{64}$/.test(digest??'')||!['user','limit','storage','interrupted'].includes(reason)) fail('invalid'); return this.tx(()=>{this.authorize(owner,token);const m=this.owned(owner,id); if(m.state!=='uploading') { if(m.chunks===count && m.bytes===bytes && m.digest===digest && m.reason===reason && m.recorded_at===recordedAt && m.time_trust===timeTrust){const audio=this.checkedAudio(id,m);if(validateAudio)validateAudio(audio);return {id:m.id,state:m.state,committed:true,manifest:receipt(m)};} fail('conflict'); } const rows=this.db.prepare('SELECT seq,data,digest FROM chunks WHERE meeting_id=? ORDER BY seq').all(id); if(rows.length!==count || rows.some((x,i)=>x.seq!==i)) fail('missing_chunks'); const h=createHash('sha256'); let n=0; for(const row of rows){if(hash(row.data)!==row.digest)fail('integrity');h.update(row.data);n+=row.data.length;} if(n!==bytes||h.digest('hex')!==digest) fail('integrity');if(validateAudio)validateAudio(Buffer.concat(rows.map(row=>view(row.data))));this.db.prepare("UPDATE meetings SET state='queued',reason=?,chunks=?,bytes=?,digest=?,recorded_at=?,time_trust=? WHERE id=?").run(reason,count,bytes,digest,recordedAt,timeTrust,id); return {id:m.id,state:'queued',committed:true,manifest:{count,bytes,digest,reason,recordedAt,timeTrust}}; }); }
+  finalize(owner,id,manifest,token,validateAudio) { const {count,bytes,digest,reason,recordedAt=null,timeTrust='uncalibrated'}=manifest??{}; if(!['trusted','unverified','uncalibrated'].includes(timeTrust)||(recordedAt!==null&&(!Number.isSafeInteger(recordedAt)||recordedAt<946684800||recordedAt>4102444800))||(timeTrust==='trusted'&&recordedAt===null))fail('invalid');if(!Number.isSafeInteger(count)||count<1||count>100000||!Number.isSafeInteger(bytes)||bytes<1||bytes>20000000||!/^[a-f0-9]{64}$/.test(digest??'')||!['user','limit','storage','interrupted'].includes(reason)) fail('invalid'); return this.tx(()=>{this.authorize(owner,token);const m=this.owned(owner,id); if(m.state!=='uploading') { if(m.chunks===count && m.bytes===bytes && m.digest===digest && m.reason===reason && m.recorded_at===recordedAt && m.time_trust===timeTrust){const audio=this.checkedAudio(id,m);if(validateAudio)validateAudio(audio);return {id:m.id,state:m.state,committed:true,manifest:receipt(m)};} fail('conflict'); } const rows=this.db.prepare('SELECT seq,data,digest FROM chunks WHERE meeting_id=? ORDER BY seq').all(id); if(rows.length!==count || rows.some((x,i)=>x.seq!==i)) fail('missing_chunks'); const h=createHash('sha256'); let n=0; for(const row of rows){if(hash(row.data)!==row.digest)fail('integrity');h.update(row.data);n+=row.data.length;} if(n!==bytes||h.digest('hex')!==digest) fail('integrity');if(validateAudio)validateAudio(Buffer.concat(rows.map(row=>view(row.data))));this.db.prepare("UPDATE meetings SET state='queued',reason=?,chunks=?,bytes=?,digest=?,recorded_at=?,time_trust=? WHERE id=?").run(reason,count,bytes,digest,recordedAt,timeTrust,id);this.collections.acceptInTx(id); return {id:m.id,state:'queued',committed:true,manifest:{count,bytes,digest,reason,recordedAt,timeTrust}}; }); }
   putAudio(owner, id, data, manifest, token, validateAudio) {
     const {digest, reason, recordedAt, timeTrust} = manifest;
     if (!validId(owner) || !validId(id) || !Buffer.isBuffer(data) ||
@@ -219,6 +224,7 @@ export class MeetingStore {
       }
       this.db.prepare("UPDATE meetings SET state='queued',reason=?,chunks=?,bytes=?,digest=?,recorded_at=?,time_trust=? WHERE id=?")
         .run(reason, count, data.length, digest, recordedAt, timeTrust, id);
+      this.collections.acceptInTx(id);
       const saved = this.owned(owner, id);
       const audio = this.checkedAudio(id, saved);
       if (validateAudio) validateAudio(audio);
