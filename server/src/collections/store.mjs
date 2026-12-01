@@ -2,7 +2,7 @@ import {collectionPage,collectionDetail,collectionVersions,saveCollectionEdit,re
 import {inLifecycleTransaction,databaseNow,startRetentionInTx} from '../recording-lifecycle.mjs';
 import {validateCollectionMinutes,seedCollectionMinutes} from './minutes.mjs';
 import {randomUUID,createHash} from 'node:crypto';
-import {groupRecordings} from './grouping.mjs';
+import {groupRecordings,affectedAutomaticRecords} from './grouping.mjs';
 import {createSingletonInTx} from './schema.mjs';
 import {appendCollectionEventInTx} from './events.mjs';
 const fail=code=>{const e=Error(code);e.code=code;throw e};
@@ -27,10 +27,11 @@ export class CollectionStore {
   this.db.prepare('UPDATE meetings SET duration_ms=? WHERE id=?').run(ms,id);
  })}
  reconcileOwner(owner){return this.store.tx(()=>{
-  const pending=this.db.prepare("SELECT 1 FROM meetings WHERE owner=? AND processing_mode='collections' AND grouping_pending=1 AND duration_ms IS NOT NULL AND state NOT IN ('uploading','deleting','deleted','cancelled')").get(owner);if(!pending)return {affectedCollectionIds:[],createdCollectionIds:[],retiredCollectionIds:[]};
-  const records=this.db.prepare("SELECT m.*,c.manual_managed FROM meetings m JOIN collection_members cm ON cm.recording_id=m.id JOIN collections c ON c.id=cm.collection_id WHERE m.owner=? AND c.lifecycle='active' AND m.state NOT IN ('uploading','deleted','deleting','cancelled') ORDER BY m.rowid").all(owner);
+  const pending=this.db.prepare("SELECT id FROM meetings WHERE owner=? AND processing_mode='collections' AND grouping_pending=1 AND duration_ms IS NOT NULL AND state NOT IN ('uploading','deleting','deleted','cancelled')").all(owner);if(!pending.length)return {affectedCollectionIds:[],createdCollectionIds:[],retiredCollectionIds:[]};
+  const records=this.db.prepare("SELECT m.*,c.manual_managed,cm.collection_id FROM meetings m JOIN collection_members cm ON cm.recording_id=m.id JOIN collections c ON c.id=cm.collection_id WHERE m.owner=? AND c.lifecycle='active' AND m.state NOT IN ('uploading','deleted','deleting','cancelled') ORDER BY m.rowid").all(owner);
   this.store.live(records.map(r=>r.id),()=>{});
-  const groups=groupRecordings(records).filter(g=>!records.find(r=>r.id===g.recordingIds[0]).manual_managed).map(g=>g.recordingIds);
+  const affected=affectedAutomaticRecords(records,pending.map(r=>r.id));
+  const groups=groupRecordings(records).filter(g=>g.recordingIds.some(id=>affected.has(id))).filter(g=>!records.find(r=>r.id===g.recordingIds[0]).manual_managed).map(g=>g.recordingIds);
   const result=this.replaceGroupsInTx(groups,false);
   this.db.prepare('UPDATE meetings SET grouping_pending=0 WHERE owner=? AND duration_ms IS NOT NULL').run(owner);return result;
  })}
@@ -51,7 +52,10 @@ export class CollectionStore {
   for(const id of current){const c=this.get(id);if(c.lifecycle!=='active')fail('conflict');expectedEpochs[id]=c.membership_epoch;
    if(this.members(id).some(x=>!groups.flat().includes(x.id)))fail('incomplete_membership');supersedes.push({sourceType:'collection',id});
   }
-  return {change,expectedEpochs,groups,supersedes,warnings:sources.some(x=>x.time_trust!=='trusted')?['explicit_untrusted_order']:[]};
+  const beforeGroups=current.map(id=>({collectionId:id,recordingIds:this.members(id).map(m=>m.id)}));
+  const externalSources=[...current.map(id=>({sourceType:'collection',id})),...sources.map(m=>({sourceType:'recording',id:m.id}))].map(ref=>({...ref,recipientCount:this.db.prepare('SELECT count(*) n FROM delivered_sources WHERE source_type=? AND source_id=?').get(ref.sourceType,ref.id).n})).filter(ref=>ref.recipientCount>0);
+  const members=sources.map(m=>({id:m.id,recorded_at:m.recorded_at,time_trust:m.time_trust,durationSeconds:m.duration_ms===null?null:m.duration_ms/1000}));
+  return {change,expectedEpochs,groups,supersedes,beforeGroups,externalSources,members,manualManagedAfter:true,warnings:sources.some(x=>x.time_trust!=='trusted')?['explicit_untrusted_order']:[]};
  }
  applyMembership(change,expectedEpochs){return this.store.tx(()=>{
   // Check supplied epochs first even when the old split shape is no longer valid.
@@ -120,7 +124,7 @@ export class CollectionStore {
    if(job.attempts>=3){this.db.prepare("UPDATE collection_jobs SET state='failed',last_error='attempt_limit',lease_token=NULL,lease_until=NULL WHERE collection_id=?").run(id);return null}
    const plan=this.rebuildFromValidPrefix(id,{modelKey});
    if(!plan){this.db.prepare("UPDATE collection_jobs SET state='waiting',lease_token=NULL,lease_until=NULL WHERE collection_id=?").run(id);return null}
-   if(plan.reuseRevision&&c.latest_revision===plan.reuseRevision){this.db.prepare("UPDATE collection_jobs SET state='done',lease_token=NULL,lease_until=NULL WHERE collection_id=?").run(id);return null}
+   if(plan.reuseRevision&&c.latest_revision===plan.reuseRevision&&c.source_version>c.revoked_through_version&&this.db.prepare("SELECT 1 FROM collection_events WHERE collection_id=? AND source_version=? AND event='meeting.minutes.completed' AND json_extract(details,'$.snapshot.snapshotId')=?").get(id,c.source_version,plan.snapshot.snapshotId)){this.db.prepare("UPDATE collection_jobs SET state='done',lease_token=NULL,lease_until=NULL WHERE collection_id=?").run(id);return null}
    const token=randomUUID(),generation=job.generation+1,deadline=now+leaseSeconds;
    this.db.prepare("UPDATE collection_jobs SET state='running',generation=?,membership_epoch=?,lease_token=?,lease_until=?,parent_revision=?,input_hash=?,model_key=?,attempts=attempts+1,last_error=NULL WHERE collection_id=?").run(generation,c.membership_epoch,token,deadline,plan.parentRevision,plan.snapshot.inputHash,modelKey,id);
    this.db.prepare('UPDATE collections SET latest_revision=? WHERE id=?').run(plan.parentRevision,id);
@@ -157,9 +161,9 @@ export class CollectionStore {
  })}
  onTranscriptInTx(recordingId){const c=this.forRecording(recordingId);if(!c||c.lifecycle!=='active')return;
   const row=this.db.prepare('SELECT processing_mode FROM meetings WHERE id=?').get(recordingId);
-  if(row.processing_mode==='collections'||this.members(c.id).length>1)this.queueInTx(c.id);
+  if(row.processing_mode==='collections'||c.manual_managed||this.members(c.id).length>1)this.queueInTx(c.id);
  }
- onRetranscribeInTx(recordingId){const c=this.forRecording(recordingId);if(!c||c.lifecycle!=='active')return;this.db.prepare('UPDATE collections SET latest_revision=NULL,membership_epoch=membership_epoch+1 WHERE id=?').run(c.id);this.queueInTx(c.id);appendCollectionEventInTx(this.db,c.id,'meeting.collection.changed')}
+ onRetranscribeInTx(recordingId){const c=this.forRecording(recordingId);if(!c||c.lifecycle!=='active')return;const row=this.db.prepare('SELECT processing_mode FROM meetings WHERE id=?').get(recordingId);if(row.processing_mode!=='collections'&&!c.manual_managed&&this.members(c.id).length===1){this.db.prepare('UPDATE collections SET latest_revision=NULL WHERE id=?').run(c.id);return;}this.db.prepare('UPDATE collections SET latest_revision=NULL,membership_epoch=membership_epoch+1 WHERE id=?').run(c.id);this.queueInTx(c.id);appendCollectionEventInTx(this.db,c.id,'meeting.collection.changed')}
  projectLegacyInTx(recordingId){const c=this.forRecording(recordingId);if(!c||c.lifecycle!=='active')return;
   if(this.members(c.id).length!==1){this.queueInTx(c.id);return}
   const source=this.db.prepare('SELECT * FROM meetings WHERE id=?').get(recordingId);if(!source.transcript||!source.minutes)return;

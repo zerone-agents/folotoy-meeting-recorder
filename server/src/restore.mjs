@@ -30,11 +30,11 @@ export function restoreDatabase({backupPath, safetyPath, outputPath}) {
   if(!instance)throw new Error('missing_safety_identity');
   const shareTable=source.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meeting_shares'").get();
   const shareMarker=source.prepare("SELECT value FROM service_metadata WHERE key='share_schema'").get();
-  if(Boolean(shareTable)!==Boolean(shareMarker)||shareMarker&&!['1','2'].includes(shareMarker.value))throw new Error('invalid_share_schema');
+  if(Boolean(shareTable)!==Boolean(shareMarker)||shareMarker&&!['1','2','3'].includes(shareMarker.value))throw new Error('invalid_share_schema');
   let shareRows=[];const shareStatus=shareTable?'verified':'unverified_invalidated';
   if(shareTable){
    validateShareSchema(source,Number(shareMarker.value));
-   shareRows=source.prepare('SELECT token_hash,meeting_id,include_transcript,expires_at,'+(shareMarker.value==='2'?'allow_download':'0 AS allow_download')+' FROM meeting_shares').all();
+   shareRows=source.prepare('SELECT token_hash,meeting_id,include_transcript,expires_at,'+(shareMarker.value!=='1'?'allow_download':'0 AS allow_download')+' FROM meeting_shares').all();
    for(const row of shareRows)if(!/^[a-f0-9]{64}$/.test(row.token_hash)||typeof row.meeting_id!=='string'||![0,1].includes(row.include_transcript)||!Number.isSafeInteger(row.expires_at)||row.expires_at<0)throw new Error('invalid_share_state');
   }
   const tombstones=source.prepare("SELECT id,owner,state FROM meetings WHERE state IN ('deleting','deleted','cancelled')").all();

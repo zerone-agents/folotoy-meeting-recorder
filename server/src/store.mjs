@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import {migrateCollections,backfillCollectionsInTx} from './collections/schema.mjs';
+import {validateAudioStructure} from './audio.mjs';
 import {CollectionStore} from './collections/store.mjs';
 import {lifecycleTransaction,inLifecycleTransaction,withLiveInputs,checkLiveInputsInTx,invalidateRecordingsInTx,startRetentionInTx,migrateRetentionInTx,expireRecordings,databaseNow} from './recording-lifecycle.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -57,7 +58,7 @@ export class MeetingStore {
       const table=this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meeting_shares'").get();
       const marker=this.db.prepare("SELECT value FROM service_metadata WHERE key='share_schema'").get();
       if(!table&&!marker){this.db.exec("CREATE TABLE meeting_shares (token_hash TEXT PRIMARY KEY, meeting_id TEXT NOT NULL REFERENCES meetings(id), include_transcript INTEGER NOT NULL CHECK(include_transcript IN (0,1)), expires_at INTEGER NOT NULL); INSERT INTO service_metadata(key,value) VALUES('share_schema','1')");}
-      else if(!table||!['1','2'].includes(marker?.value))throw Error('invalid_share_schema');
+      else if(!table||!['1','2','3'].includes(marker?.value))throw Error('invalid_share_schema');
       const current=this.db.prepare("SELECT value FROM service_metadata WHERE key='share_schema'").get().value;
       validateShareSchema(this.db,Number(current));
       if(current==='1'){this.db.exec("ALTER TABLE meeting_shares ADD COLUMN allow_download INTEGER NOT NULL DEFAULT 0 CHECK(allow_download IN (0,1)); UPDATE service_metadata SET value='2' WHERE key='share_schema'");validateShareSchema(this.db,2);}
@@ -83,6 +84,21 @@ export class MeetingStore {
       backfillCollectionsInTx(this.db);
       if(!restoreMode)migrateRetentionInTx(this.db);
     });
+    this.backfillAudioDurations();
+  }
+  backfillAudioDurations(){
+    // Page metadata only. Validate one bounded immutable audio snapshot at a time,
+    // outside the history/schema migration transaction; no ASR or regrouping here.
+    let cursor=0;
+    for(;;){const rows=this.db.prepare("SELECT rowid AS cursor,id FROM meetings WHERE rowid>? AND duration_ms IS NULL AND chunks IS NOT NULL AND state NOT IN ('uploading','deleted','deleting','cancelled') ORDER BY rowid LIMIT 20").all(cursor);if(!rows.length)break;
+      for(const row of rows){cursor=row.cursor;try{
+        const saved=this.read(()=>{const m=this.db.prepare('SELECT * FROM meetings WHERE id=?').get(row.id);if(!m||m.duration_ms!==null||['uploading','deleted','deleting','cancelled'].includes(m.state))return null;
+          const size=this.db.prepare('SELECT count(*) n,coalesce(sum(length(data)),0) bytes FROM chunks WHERE meeting_id=?').get(row.id);if(size.n>100000||size.bytes>20000000)fail('integrity');return {digest:m.digest,audio:this.checkedAudio(row.id,m)};
+        });if(!saved)continue;
+        const seconds=validateAudioStructure(saved.audio).durationSeconds;if(!(seconds>0&&seconds<=1800))continue;
+        this.tx(()=>this.db.prepare("UPDATE meetings SET duration_ms=? WHERE id=? AND digest=? AND duration_ms IS NULL AND state NOT IN ('uploading','deleted','deleting','cancelled')").run(Math.round(seconds*1000),row.id,saved.digest));
+      }catch(e){if(!['integrity','invalid_audio','unsupported_audio','conflict'].includes(e.code??e.message))throw e}}
+    }
   }
   reviewSnapshot(m,edit){
     if(m.state!=='completed'||!m.minutes||!m.transcript)return null;

@@ -11,9 +11,11 @@ export function collectionSnapshotInTx(store,collectionId,revision){
  const members=snapshot.members.map(m=>{const r=db.prepare('SELECT recorded_at,time_trust,duration_ms FROM meetings WHERE id=?').get(m.recordingId),t=db.prepare('SELECT data FROM transcript_versions WHERE meeting_id=? AND version_id=?').get(m.recordingId,m.transcriptVersion);if(!r||!t)fail('not_found');return {...m,recordedAt:r.recorded_at,timeTrust:r.time_trust,durationSeconds:r.duration_ms===null?null:r.duration_ms/1000,transcript:JSON.parse(t.data)}});
  return {row,snapshot,members,minutes:JSON.parse(row.minutes)};
 }
-export function createCollectionShare(store,{collectionId,revision,includeTranscript=false,allowDownload=false,days=7}){
+export function createCollectionShare(store,{collectionId,revision,includeTranscript=false,allowDownload=false,days=7,contentSource='edited'}){
  if(!Number.isSafeInteger(revision)||revision<1||!Number.isSafeInteger(days)||days<1||days>365||typeof includeTranscript!=='boolean'||typeof allowDownload!=='boolean')fail('invalid');
- const write=()=>{const {minutes}=collectionSnapshotInTx(store,collectionId,revision),edit=store.db.prepare('SELECT markdown FROM collection_edits WHERE collection_id=? AND source_revision=?').get(collectionId,revision),markdown=edit?.markdown??renderMinutesMarkdown(minutes,{includeReviewNotice:false}),token=randomBytes(32).toString('base64url'),expiresAt=databaseNow(store.db)+days*86400;
+ if(!['machine','edited'].includes(contentSource))fail('invalid');
+ const write=()=>{const snapshot=collectionSnapshotInTx(store,collectionId,revision),{minutes}=snapshot,edit=contentSource==='edited'&&store.db.prepare('SELECT markdown FROM collection_edits WHERE collection_id=? AND source_revision=?').get(collectionId,revision),markdown=edit?.markdown??renderMinutesMarkdown(minutes,{includeReviewNotice:false}),token=randomBytes(32).toString('base64url'),expiresAt=databaseNow(store.db)+days*86400;
+ if(Buffer.byteLength(minutesForDownload(markdown,false))>1024*1024||(includeTranscript&&Buffer.byteLength(formatCollectionTranscript(snapshot))>16*1024*1024))fail('snapshot_too_large_split_required');
  store.db.prepare('INSERT INTO collection_shares(token_hash,collection_id,revision,include_transcript,allow_download,expires_at,markdown) VALUES(?,?,?,?,?,?,?)').run(hash(token),collectionId,revision,+includeTranscript,+allowDownload,expiresAt,markdown);return {token,expiresAt,collectionId,revision,includeTranscript,allowDownload}};
  return inLifecycleTransaction(store.db)?write():store.tx(write);
 }

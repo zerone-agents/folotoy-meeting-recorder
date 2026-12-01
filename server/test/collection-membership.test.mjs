@@ -32,3 +32,7 @@ test('legacy acceptance does not trigger automatic grouping and conflicting writ
  const change={type:'merge',recordingIds:['a','b']},p=s.collections.previewMembership(change),other=new MeetingStore(path);t.after(()=>other.close());other.collections.applyMembership(change,p.expectedEpochs);
  a.throws(()=>s.collections.applyMembership(change,p.expectedEpochs),/conflict/);
 });
+test('new next-day source does not regroup unrelated legacy pairs',t=>{
+ const {store:s,addSource}=collectionFixture(t);const a0=addSource('a'),b=addSource('b',{start:1796000060});on(s);addSource('z',{start:1796086400});s.collections.reconcileOwner('device');
+ a.deepEqual(ids(s,a0.id),['a']);a.deepEqual(ids(s,b.id),['b']);a.equal(s.db.prepare('SELECT count(*) n FROM collection_events').get().n,0);
+});

@@ -13,3 +13,6 @@ test('overlap and equal-start ambiguity cannot create a chain through one ambigu
  a.equal(groupRecordings([rec('a',0,{duration_ms:120000}),rec('b',30),rec('c',90)]).length,3);
  a.deepEqual(groupRecordings([rec('a',0),rec('b',60),rec('c',120)]),[{recordingIds:['a','b','c']}]);
 });
+test('unknown duration cannot hide trusted same-start ambiguity in either ID order',()=>{
+ for(const [unknown,known] of [['a','b'],['b','a']])a.equal(groupRecordings([rec(unknown,0,{duration_ms:null}),rec(known,0),rec('c',60)]).length,3);
+});

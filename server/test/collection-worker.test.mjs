@@ -18,3 +18,7 @@ test('valid legacy first minutes project to singleton and seed cumulative work w
  a.equal(s.collections.get(id).latest_revision,1);a.equal(s.db.prepare("SELECT count(*) n FROM collection_events WHERE event='meeting.minutes.completed'").get().n,0);
  on(s);addAudioSource(s,'b',{start:1796000061});await processOne(s,'b','queued',{asr:async()=> '完成'});let calls=0;await processCollectionOne(s,id,{collectionMinutes:async data=>{calls++;a.equal(data.previous.summary,'已有纪要');return cumulative(data)}});a.equal(calls,1);a.equal(s.collections.get(id).latest_revision,2);
 });
+test('legacy retranscription while mode off does not queue or publish collection work',async t=>{
+ const {store:s}=collectionFixture(t);addAudioSource(s,'a');await processOne(s,'a','queued',{asr:async()=> '完成'});await processOne(s,'a','minutes_queued',{minutes:async()=>({summary:'旧纪要',discussion:[],decisions:[],actions:[],openQuestions:[]})});
+ s.adminRetranscribe('a');await processOne(s,'a','queued',{asr:async()=> '新转写'});a.equal(s.collections.claim(s.collections.forRecording('a').id),null);a.equal(s.db.prepare('SELECT count(*) n FROM collection_events').get().n,0);
+});

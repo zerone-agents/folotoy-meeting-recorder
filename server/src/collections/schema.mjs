@@ -73,6 +73,8 @@ export function migrateCollections(db,{restoreMode=false}={}) {
   db.prepare("INSERT OR IGNORE INTO service_metadata VALUES('collections_mode','off')").run();
   db.prepare("INSERT OR IGNORE INTO service_metadata VALUES('collection_schema','1')").run();
   db.prepare("INSERT OR IGNORE INTO service_metadata VALUES('collection_migrated_at',CAST(unixepoch() AS TEXT))").run();
+  // Existing writers know this compatibility marker and reject newer versions.
+  db.prepare("UPDATE service_metadata SET value='3' WHERE key='share_schema'").run();
   // restoreMode intentionally does not synthesize task or notification work.
   db.exec('COMMIT');
  }catch(error){db.exec('ROLLBACK');throw error}
