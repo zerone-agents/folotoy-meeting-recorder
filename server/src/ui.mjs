@@ -27,7 +27,34 @@ function renderMarkdown(target,source){target.replaceChildren();let list=null;fo
 ${formatTranscript.toString()}
 function itemTitle(item){if(typeof item.title==='string'&&item.title.trim())return item.title.trim();return item.recorded_at&&item.time_trust!=='uncalibrated'?(item.time_trust==='trusted'?'':'未验证 · ')+new Date(item.recorded_at*1000).toLocaleString('zh-CN'):'录音时间未校准'}
 function highlight(target,text,query){target.replaceChildren();if(!query){target.textContent=text;return}const hay=text.toLowerCase(),needle=query.toLowerCase();let start=0,at;while((at=hay.indexOf(needle,start))>=0){const plain=document.createElement('span');plain.textContent=text.slice(start,at);target.append(plain);const mark=document.createElement('mark');mark.textContent=text.slice(at,at+query.length);target.append(mark);start=at+query.length}const tail=document.createElement('span');tail.textContent=text.slice(start);target.append(tail)}
-function renderList(){list.replaceChildren();for(const item of items){const li=document.createElement('li'),button=document.createElement('button'),title=document.createElement('strong'),meta=document.createElement('span');button.className='meeting-row'+(selectedId===item.id?' selected':'');button.title=item.id;const query=(search?.value||'').trim();highlight(title,itemTitle(item),query);highlight(meta,(item.state==='completed'&&item.reviewed?'处理完成，已复核':(states[item.state]||item.state))+(item.reason&&item.reason!=='user'?' · 录音不完整':'')+' · '+item.id.slice(0,8),query);button.append(title,meta);button.addEventListener('click',()=>view(item.id));li.append(button);list.append(li)}if(empty){empty.hidden=items.length>0;empty.textContent='没有符合条件的会议'}}
+function itemRecordingTime(item){
+ if(!item.recorded_at||item.time_trust==='uncalibrated')return '录音时间未校准';
+ const date=new Date(item.recorded_at*1000);
+ if(!Number.isFinite(date.getTime()))return '录音时间未校准';
+ const time=date.toLocaleString('zh-CN',{
+  month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+ });
+ return (item.time_trust==='trusted'?'':'未验证 · ')+time;
+}
+function renderList(){
+ list.replaceChildren();
+ for(const item of items){
+  const li=document.createElement('li'),button=document.createElement('button'),title=document.createElement('strong'),meta=document.createElement('span');
+  button.className='meeting-row'+(selectedId===item.id?' selected':'');
+  button.setAttribute('data-meeting-id',item.id);
+  const time=itemRecordingTime(item);
+  button.title=time;
+  const query=(search?.value||'').trim();
+  highlight(title,itemTitle(item),query);
+  const state=item.state==='completed'&&item.reviewed?'处理完成，已复核':(states[item.state]||item.state);
+  highlight(meta,state+' · '+time,query);
+  button.append(title,meta);
+  button.addEventListener('click',()=>view(item.id));
+  li.append(button);
+  list.append(li);
+ }
+ if(empty){empty.hidden=items.length>0;empty.textContent='没有符合条件的会议'}
+}
 
 async function load(reset,remember=false){const requestedToken=token.value,session=sessionGeneration,gen=++loadGeneration;try{status.textContent='';if(reset){page=1;viewGeneration++;selectedId=null;detail.replaceChildren();if(workspace)workspace.classList.remove('show-detail');items=[];list.replaceChildren();cursor=null;pending.textContent='';const deletionResponse=await request('admin/deletions');const deletions=await deletionResponse.json();if(session!==sessionGeneration||gen!==loadGeneration)return;if(deletions.deletions.length)pending.textContent='部分会议的删除清理尚未完成，服务将继续重试：'+deletions.deletions.map(x=>x.id).join('、')+(deletions.nextCursor?'（还有更多）':'')+'。'}const pager=document.getElementById('page-size');const q=pager?'?page='+page+'&pageSize='+pageSize+'&search='+encodeURIComponent((search?.value||'').trim())+'&state='+encodeURIComponent(filter?.value||'all')+'&utcOffset='+(-new Date().getTimezoneOffset()):(cursor?'?before='+encodeURIComponent(cursor):'');const r=await request('admin/meetings'+q);const data=await r.json();if(session!==sessionGeneration||gen!==loadGeneration||token.value!==requestedToken)return;if(pager){items=data.meetings;page=data.page;totalPages=data.totalPages;const label=document.getElementById('page-info');label.textContent=data.total+' 条 · '+page+' / '+Math.max(1,totalPages);document.getElementById('previous-page').disabled=page<=1;document.getElementById('next-page').disabled=page>=totalPages;more.hidden=true}else{items.push(...data.meetings);cursor=data.nextCursor;more.hidden=!cursor}renderList();if(remember)saveTokenCache();if(workspace)workspace.hidden=false;if(login)login.hidden=true}catch(e){if(session===sessionGeneration&&gen===loadGeneration)showError(e)}}
 async function act(id,action){try{status.textContent='';if(action==='delete'&&!confirm('删除服务端会议及其录音、转写和纪要？此操作无法撤销。'))return;const generation=action==='delete'?++viewGeneration:viewGeneration;await request('admin/meetings/'+encodeURIComponent(id)+(action==='retry'?'/retry':''),{method:action==='delete'?'DELETE':'POST'});if(action==='delete'){if(generation===viewGeneration){detail.replaceChildren();await load(true)}else{items=items.filter(item=>item.id!==id);renderList()}}else if(generation===viewGeneration)await view(id)}catch(e){showError(e)}}
