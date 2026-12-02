@@ -1,6 +1,15 @@
 import {test} from 'node:test';import {strict as a} from 'node:assert';import {collectionFixture} from './collection-fixtures.mjs';import {MeetingStore} from '../src/store.mjs';
 import {startRetentionInTx,withLiveInputs,expireRecordings} from '../src/recording-lifecycle.mjs';
 const now=s=>s.db.prepare('SELECT unixepoch() t').get().t;
+test('partial expiry preserves the manual collection title without extending surviving source retention',t=>{
+ const {store:s,addSource}=collectionFixture(t,{retentionSeconds:60}),id=addSource('a').id;addSource('b');
+ const change={type:'merge',recordingIds:['a','b']};s.collections.applyMembership(change,s.collections.previewMembership(change).expectedEpochs);
+ s.collections.rename(id,{membershipEpoch:s.collections.get(id).membership_epoch,title:'人工合集名称'});
+ const at=now(s);s.tx(()=>{startRetentionInTx(s.db,['a'],at-30,'coverage');startRetentionInTx(s.db,['b'],at-60,'coverage')});
+ const page=s.collections.page();a.equal(page.total,1);a.equal(page.meetings[0].id,id);a.equal(page.meetings[0].title,'人工合集名称');a.equal(page.meetings[0].memberCount,1);
+ const detail=s.collections.detail(id);a.equal(detail.title,'人工合集名称');a.deepEqual(detail.members.map(m=>m.id),['a']);a.equal(detail.members[0].retentionStartedAt,at-30);a.equal(detail.members[0].expiresAt,at+30);
+ s.retentionSeconds=30;a.equal(s.collections.page().total,0);a.equal(s.collections.get(id).title_override,null);a.throws(()=>s.collections.detail(id),/not_found/);
+});
 test('transcribed source expires exactly at first coverage deadline, regardless of retry state',t=>{
  const {store:s,addSource}=collectionFixture(t,{retentionSeconds:60});for(const id of ['transcribed','failed','queued','fresh'])addSource(id,{state:id==='fresh'?'queued':id});
  for(const id of ['transcribed','failed','queued'])s.tx(()=>startRetentionInTx(s.db,[id],now(s)-60,'coverage'));

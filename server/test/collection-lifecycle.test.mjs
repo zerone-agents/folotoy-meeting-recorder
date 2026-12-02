@@ -1,11 +1,31 @@
 import {test} from 'node:test';import {strict as a} from 'node:assert';import {randomUUID} from 'node:crypto';import {collectionFixture} from './collection-fixtures.mjs';
 import {startRetentionInTx} from '../src/recording-lifecycle.mjs';import {SubscriptionStore,drainSubscriptions} from '../src/subscriptions.mjs';
+import {createCollectionShare,readCollectionShare} from '../src/collections/shares.mjs';
 function seedVersion(s,c,ids,revision=1){
  s.db.prepare('INSERT INTO collection_revisions(collection_id,revision,snapshot_id,membership_epoch,input_hash,covered_count,model_key,minutes) VALUES(?,?,?,1,?,?,?,?)').run(c,revision,randomUUID(),revision.toString().padStart(64,'0'),ids.length,'test',JSON.stringify({summary:'sensitive '+ids.join(',')}));
  ids.forEach((id,i)=>s.db.prepare('INSERT INTO collection_revision_inputs VALUES(?,?,?,?,?)').run(c,revision,i,id,'v1'));
  s.db.prepare('UPDATE collections SET revision_counter=?,latest_revision=? WHERE id=?').run(revision,revision,c);
 }
 function subscribe(s){const subs=new SubscriptionStore(s.db),application=subs.apply('cockpit','https://example.test/webhook','s'.repeat(32)),id=application.id;subs.review(id,true,undefined,{includeTranscript:true,allowDownload:true});return id}
+test('deleting one source preserves the surviving collection manual title while revoking its content',t=>{
+ const {store:s,addSource}=collectionFixture(t),transcript={versionId:'v1',segments:[{id:'s0',text:'private transcript'}]};
+ const id=addSource('a',{transcript}).id;addSource('b',{transcript});
+ const change={type:'merge',recordingIds:['a','b']};s.collections.applyMembership(change,s.collections.previewMembership(change).expectedEpochs);
+ seedVersion(s,id,['a','b']);
+ s.collections.rename(id,{membershipEpoch:s.collections.get(id).membership_epoch,title:'人工合集名称'});
+ s.collections.saveEdit(id,{sourceRevision:1,editRevision:0,markdown:'private edited minutes'});
+ const share=createCollectionShare(s,{collectionId:id,revision:1,includeTranscript:true,allowDownload:true});
+ a.equal(s.collections.detail(id).minutesMarkdown,'private edited minutes');a.ok(readCollectionShare(s,share.token));
+ s.adminBeginDelete('b');
+ const detail=s.collections.detail(id);a.equal(detail.title,'人工合集名称');a.deepEqual(detail.members.map(m=>m.id),['a']);
+ a.equal(s.collections.page({search:'人工合集名称'}).meetings[0]?.id,id);
+ a.equal(detail.minutesMarkdown,null);a.ok(detail.revokedThroughVersion>0);
+ a.throws(()=>s.collections.detail(id,{revision:1}),/not_found/);
+ a.throws(()=>s.collections.saveEdit(id,{sourceRevision:1,editRevision:1,markdown:'revive private content'}),/not_found/);
+ a.equal(readCollectionShare(s,share.token),null);
+ s.finishDelete('b');a.equal(s.collections.detail(id).title,'人工合集名称');
+ s.adminDelete('a');a.equal(s.collections.get(id).title_override,null);a.equal(s.collections.page().total,0);a.throws(()=>s.collections.detail(id),/not_found/);
+});
 test('deletion follows all historical dependencies, clears derived content and preserves external cleanup outbox',t=>{
  const {store:s,addSource}=collectionFixture(t);const c1=addSource('a').id,c2=addSource('b').id;const sub=subscribe(s);
  seedVersion(s,c1,['a','b']);seedVersion(s,c2,['b']);for(const id of [c1,c2])s.db.prepare("INSERT INTO delivered_sources VALUES(?,'collection',?,1)").run(sub,id);s.db.prepare("INSERT INTO delivered_sources VALUES(?,'recording','b',0)").run(sub);

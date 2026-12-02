@@ -110,6 +110,23 @@ export class CollectionStore {
    let value;try{value=JSON.parse(r.minutes);if(!value.snapshot){if(snap.members.length!==1)continue;const m=snap.members[0];value=seedCollectionMinutes(value,{recordingId:m.recordingId,transcript:transcripts.get(m.recordingId),snapshot:snap,machineVersion:r.revision})}}catch{continue}
    parent=r;previous=value;break;
   }
+  // Stable collection IDs follow creation order, so the first recording's safe
+  // machine checkpoint may belong to a retired collection after a merge/split.
+  if(!parent&&ordered[0].transcriptVersion){
+   const first=[ordered[0]],inputHash=createHash('sha256').update(JSON.stringify(first)).digest('hex');
+   const candidates=this.db.prepare("SELECT r.* FROM collection_revisions r JOIN collections c ON c.id=r.collection_id JOIN collection_revision_inputs i ON i.collection_id=r.collection_id AND i.revision=r.revision WHERE r.collection_id<>? AND c.owner=? AND c.lifecycle IN ('active','merged') AND r.state='valid' AND r.minutes IS NOT NULL AND r.covered_count=1 AND r.parent_revision IS NULL AND r.model_key IN (?, 'legacy') AND r.input_hash=? AND i.ordinal=0 AND i.recording_id=? AND i.transcript_version=? ORDER BY r.created_at DESC,r.revision DESC").all(id,c.owner,modelKey,inputHash,first[0].recordingId,first[0].transcriptVersion);
+   for(const r of candidates){
+    const prior=this.revisionSnapshot(r);if(!equal(prior.members,first))continue;
+    const snapshot={snapshotId:randomUUID(),collectionId:id,revision:c.revision_counter+1,membershipEpoch:c.membership_epoch,members:first,inputHash};let value;
+    try{const raw=JSON.parse(r.minutes);if(raw.snapshot?!equal(raw.snapshot,prior):r.model_key!=='legacy')continue;
+     value=raw.snapshot?validateCollectionMinutes(raw,{snapshot,transcripts}):seedCollectionMinutes(raw,{recordingId:first[0].recordingId,transcript:transcripts.get(first[0].recordingId),snapshot,machineVersion:r.revision});
+    }catch{continue}
+    this.db.prepare('INSERT INTO collection_revisions(collection_id,revision,snapshot_id,membership_epoch,input_hash,covered_count,model_key,minutes) VALUES(?,?,?,?,?,1,?,?)').run(id,snapshot.revision,snapshot.snapshotId,c.membership_epoch,inputHash,r.model_key,JSON.stringify(value));
+    this.db.prepare('INSERT INTO collection_revision_inputs VALUES(?,?,0,?,?)').run(id,snapshot.revision,first[0].recordingId,first[0].transcriptVersion);
+    this.db.prepare('UPDATE collections SET revision_counter=? WHERE id=?').run(snapshot.revision,id);c.revision_counter=snapshot.revision;
+    parent=this.db.prepare('SELECT * FROM collection_revisions WHERE collection_id=? AND revision=?').get(id,snapshot.revision);previous=value;break;
+   }
+  }
   const covered=parent?.covered_count??0;
   if(covered===members.length)return {parentRevision:parent.revision,nextRecordingId:null,reuseRevision:parent.revision,minutes:previous,snapshot:this.revisionSnapshot(parent),transcripts};
   const nextRecordingId=members[covered].id;if(!transcripts.has(nextRecordingId))return null;

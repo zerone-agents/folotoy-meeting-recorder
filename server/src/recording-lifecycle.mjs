@@ -68,7 +68,8 @@ export function invalidateRecordingsInTx(db,ids,reason,now=databaseNow(db)){
   for(const source of live)db.prepare('DELETE FROM collection_diagnostics WHERE collection_id=? AND generation IN (SELECT generation FROM collection_diagnostic_inputs WHERE collection_id=? AND recording_id=?)').run(id,id,source);
   // Coarse source watermark withdraws all previously issued links, even safe prefixes.
   db.prepare('DELETE FROM collection_shares WHERE collection_id=?').run(id);scrubContentEventsInTx(db,id);
-  db.prepare('UPDATE collections SET latest_revision=NULL,title_override=NULL,grouping_basis=NULL,membership_epoch=membership_epoch+1 WHERE id=?').run(id);
+  // A surviving collection keeps its manual identity while source-derived content is revoked.
+  db.prepare('UPDATE collections SET latest_revision=NULL,title_override=?,grouping_basis=NULL,membership_epoch=membership_epoch+1 WHERE id=?').run(c.lifecycle==='active'&&remaining.length?c.title_override:null,id);
   db.prepare("UPDATE collection_jobs SET state='cancelled',generation=generation+1,lease_token=NULL,lease_until=NULL,input_hash=NULL,last_error=NULL WHERE collection_id=?").run(id);
   if(c.lifecycle==='active'){
    if(remaining.length){db.prepare('UPDATE collections SET anchor=? WHERE id=?').run(remaining.includes(c.anchor)?c.anchor:remaining[0],id);appendCollectionEventInTx(db,id,'meeting.collection.content_revoked');
