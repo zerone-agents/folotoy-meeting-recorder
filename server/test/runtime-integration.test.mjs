@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import {createRuntime} from '@zerone-agent/agent-runtime';
 import {registerMinutesAgent} from '../src/register-agent.mjs';
 import {createRuntimeMinutes} from '../src/runtime-minutes.mjs';
+import {createCollectionMinutesAdapter} from '../src/collections/minutes.mjs';
 
 test('real runtime invokes OpenAI-compatible provider and returns validated JSON transport',async()=>{
  const oldFetch=globalThis.fetch,oldKey=process.env.ZERONE_AGENT_HTTP_API_KEY;const dir=mkdtempSync(join(tmpdir(),'meeting-runtime-'));const key='k'.repeat(40);process.env.ZERONE_AGENT_HTTP_API_KEY=key;let upstreamRequest,finishReason='stop',malformed=false;
@@ -45,6 +46,12 @@ test('real runtime invokes OpenAI-compatible provider and returns validated JSON
   }
   assert.equal(JSON.parse(JSON.parse(failures[1].response.body).text).summary,'测试');
   assert.equal(JSON.parse(JSON.parse(failures[2].response.body).text).summary,'测试');
+  const cumulative=createCollectionMinutesAdapter(host,key),source={recordingId:'r1',transcript},snapshot={collectionId:'c',snapshotId:'s',revision:1,membershipEpoch:1,members:[{recordingId:'r1',transcriptVersion:'v1'}],inputHash:'a'.repeat(64)};
+  const collectionFailures=[];finishReason='length';await assert.rejects(()=>cumulative({next:source,snapshot},{onFailure:x=>collectionFailures.push(x)}),/minutes_provider_failed/);
+  finishReason=null;await assert.rejects(()=>cumulative({next:source,snapshot},{onFailure:x=>collectionFailures.push(x)}),/minutes_provider_failed/);
+  assert.equal(collectionFailures.length,2);for(const failure of collectionFailures)assert.equal(JSON.parse(failure.response.body).errorType,'error_incomplete_stream');
+  finishReason='stop';assert.equal((await cumulative({next:source,snapshot})).summary,'测试');assert.equal(upstreamRequest.max_tokens,65_536);assert.ok(!upstreamRequest.tools||upstreamRequest.tools.length===0);
+
  }finally{if(host)await host.stop();globalThis.fetch=oldFetch;if(oldKey===undefined)delete process.env.ZERONE_AGENT_HTTP_API_KEY;else process.env.ZERONE_AGENT_HTTP_API_KEY=oldKey;rmSync(dir,{recursive:true,force:true})}
 });
 test('concurrent runtime sessions keep meeting inputs and results isolated',{timeout:5000},async()=>{

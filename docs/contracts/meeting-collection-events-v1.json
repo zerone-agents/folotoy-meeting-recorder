@@ -1,0 +1,141 @@
+{
+  "valid": [
+    {
+      "protocolVersion": 1,
+      "event": "meeting.minutes.completed",
+      "eventId": "evt-c-12",
+      "sourceType": "collection",
+      "collectionId": "c",
+      "sourceVersion": 12,
+      "revokedThroughVersion": 0,
+      "snapshot": {
+        "snapshotId": "snapshot-12",
+        "collectionId": "c",
+        "revision": 2,
+        "membershipEpoch": 2,
+        "members": [
+          {
+            "recordingId": "a",
+            "transcriptVersion": "ta"
+          },
+          {
+            "recordingId": "b",
+            "transcriptVersion": "tb"
+          }
+        ],
+        "inputHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "title": "项目周会",
+      "completedAt": 1796000000,
+      "shareUrl": "https://recorder.example/meeting-service/collection-share#share-token",
+      "downloadUrls": {
+        "minutes": "https://recorder.example/meeting-service/collection-share/download/minutes",
+        "transcript": "https://recorder.example/meeting-service/collection-share/download/transcript"
+      }
+    },
+    {
+      "protocolVersion": 1,
+      "event": "meeting.collection.content_revoked",
+      "eventId": "evt-c-13",
+      "sourceType": "collection",
+      "collectionId": "c",
+      "sourceVersion": 13,
+      "revokedThroughVersion": 13
+    },
+    {
+      "protocolVersion": 1,
+      "event": "meeting.collection.changed",
+      "eventId": "evt-c-12",
+      "sourceType": "collection",
+      "collectionId": "c",
+      "sourceVersion": 12,
+      "revokedThroughVersion": 0
+    },
+    {
+      "protocolVersion": 1,
+      "event": "meeting.collection.deleted",
+      "eventId": "evt-c-12",
+      "sourceType": "collection",
+      "collectionId": "c",
+      "sourceVersion": 12,
+      "revokedThroughVersion": 0
+    },
+    {
+      "protocolVersion": 1,
+      "event": "meeting.collection.merged",
+      "eventId": "evt-c-12",
+      "sourceType": "collection",
+      "collectionId": "c",
+      "sourceVersion": 12,
+      "revokedThroughVersion": 0,
+      "mergedIntoCollectionId": "c2"
+    },
+    {
+      "protocolVersion": 1,
+      "event": "meeting.recording.deleted",
+      "sourceType": "recording",
+      "eventId": "evt-a-deleted",
+      "meetingId": "a"
+    }
+  ],
+  "invalid": [
+    {
+      "protocolVersion": 1,
+      "event": "meeting.collection.merged",
+      "eventId": "evt-c-12",
+      "sourceType": "collection",
+      "collectionId": "c",
+      "sourceVersion": 12,
+      "revokedThroughVersion": 0
+    },
+    {
+      "protocolVersion": 1,
+      "event": "meeting.collection.content_revoked",
+      "eventId": "evt-c-13",
+      "sourceType": "collection",
+      "collectionId": "c",
+      "sourceVersion": 13,
+      "revokedThroughVersion": 0
+    },
+    {
+      "protocolVersion": 1,
+      "event": "meeting.minutes.completed",
+      "eventId": "evt-c-12",
+      "sourceType": "collection",
+      "collectionId": "c",
+      "sourceVersion": 12,
+      "revokedThroughVersion": 0,
+      "snapshot": {
+        "snapshotId": "snapshot-12",
+        "collectionId": "c",
+        "revision": 2,
+        "membershipEpoch": 2,
+        "members": [
+          {
+            "recordingId": "a",
+            "transcriptVersion": "ta"
+          },
+          {
+            "recordingId": "b",
+            "transcriptVersion": "tb"
+          }
+        ],
+        "inputHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "title": "项目周会",
+      "completedAt": 1796000000,
+      "shareUrl": "javascript:evil",
+      "downloadUrls": {
+        "minutes": "https://recorder.example/meeting-service/collection-share/download/minutes",
+        "transcript": "https://recorder.example/meeting-service/collection-share/download/transcript"
+      }
+    },
+    {
+      "protocolVersion": 1,
+      "event": "meeting.recording.deleted",
+      "sourceType": "recording",
+      "eventId": "evt-a-deleted",
+      "meetingId": "collection:c"
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import {drainCollectionDeliveries} from './collections/delivery.mjs';
 import { buildWecomCard, buildWecomTestCard, cleanMeetingTitle, sendWecom, validateWecomWebhook } from './wecom.mjs';
 
 const validUrl = (value, allowLocalHttp = true) => {
@@ -121,12 +122,14 @@ export class SubscriptionStore {
       .run(id, name.trim(), url, callbackToken, now);
     return { id, status: 'pending' };
   }
-  createWecom({ name, callbackUrl, days = 7, includeTranscript = false, allowDownload = false, now = Math.floor(Date.now() / 1000) }) {
+  createWecom({ name, callbackUrl, days = 7, includeTranscript = false, allowDownload = false, mode = 'legacy', now = Math.floor(Date.now() / 1000) }) {
+    if(!['legacy','collections'].includes(mode)||(mode==='legacy'&&this.db.prepare("SELECT value FROM service_metadata WHERE key='collections_mode'").get()?.value==='on'))throw Error('configure_collection_wecom_required');
     const url = validateWecomWebhook(callbackUrl), share = shareConfig({ days, includeTranscript, allowDownload });
     if (typeof name !== 'string' || !name.trim() || name.length > 100 || !Number.isSafeInteger(now) || now < 0) throw new Error('invalid');
     const id = randomUUID();
     this.db.prepare("INSERT INTO meeting_subscriptions(id,name,callback_url,status,created_at,reviewed_at,share_days,include_transcript,allow_download,channel) VALUES(?,?,?,'approved',?,?,?,?,?,'wecom')")
       .run(id, name.trim(), url, now, now, share.days, share.includeTranscript ? 1 : 0, share.allowDownload ? 1 : 0);
+    if(mode==='collections')this.db.prepare("UPDATE meeting_subscriptions SET collection_mode='collections',collection_capability=1 WHERE id=?").run(id);
     return { id, status: 'approved', channel: 'wecom', ...share };
   }
   wecomTarget(id) {
@@ -135,12 +138,13 @@ export class SubscriptionStore {
     return row;
   }
   list() {
-    return this.db.prepare('SELECT id,name,callback_url AS callbackUrl,status,channel,share_days AS days,include_transcript AS includeTranscript,allow_download AS allowDownload,created_at AS createdAt,reviewed_at AS reviewedAt FROM meeting_subscriptions ORDER BY created_at,rowid').all()
+    return this.db.prepare('SELECT id,name,callback_url AS callbackUrl,status,channel,collection_mode AS mode,collection_capability AS capabilityConfirmed,share_days AS days,include_transcript AS includeTranscript,allow_download AS allowDownload,created_at AS createdAt,reviewed_at AS reviewedAt FROM meeting_subscriptions ORDER BY created_at,rowid').all()
       .map(row => ({ ...row, callbackUrl: row.channel === 'wecom' ? 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send' : row.callbackUrl, includeTranscript: Boolean(row.includeTranscript), allowDownload: Boolean(row.allowDownload) }));
   }
   review(id, approve, now = Math.floor(Date.now() / 1000), config = {}) {
     if (typeof id !== 'string' || !Number.isSafeInteger(now) || now < 0) throw new Error('invalid');
     const share = shareConfig(config), status = approve ? 'approved' : 'revoked';
+    if(approve&&this.db.prepare("SELECT value FROM service_metadata WHERE key='collections_mode'").get()?.value==='on'&&!this.db.prepare("SELECT 1 FROM meeting_subscriptions WHERE id=? AND collection_mode='collections' AND collection_capability=1").get(id))throw Error('capability_required');
     const result = this.db.prepare("UPDATE meeting_subscriptions SET status=?,reviewed_at=?,share_days=?,include_transcript=?,allow_download=? WHERE id=? AND status='pending'")
       .run(status, now, share.days, share.includeTranscript ? 1 : 0, share.allowDownload ? 1 : 0, id);
     if (!result.changes) throw new Error('not_found');
@@ -169,6 +173,7 @@ export class SubscriptionStore {
 }
 
 export function queueSubscriptionDeliveries(db, meetingId, generation, now = Math.floor(Date.now() / 1000)) {
+  if(db.prepare('SELECT 1 FROM superseded_recordings WHERE recording_id=?').get(meetingId))return;
   const subscriptions = db.prepare("SELECT id FROM meeting_subscriptions WHERE status='approved'").all();
   for (const subscription of subscriptions) {
     db.prepare(`INSERT OR IGNORE INTO subscription_deliveries(event_id,subscription_id,meeting_id,meeting_generation,created_at)
@@ -177,10 +182,11 @@ export function queueSubscriptionDeliveries(db, meetingId, generation, now = Mat
 }
 
 function materializeDelivery(store, row, baseUrl, now) {
-  return store.tx(() => {
+  return store.live([row.meeting_id],() => {
     const existing = store.db.prepare('SELECT payload_json,share_expires_at FROM subscription_deliveries WHERE event_id=?').get(row.event_id);
     const subscription = store.db.prepare("SELECT * FROM meeting_subscriptions WHERE id=? AND status='approved'").get(row.subscription_id);
     if (!subscription) return null;
+    store.db.prepare("INSERT OR IGNORE INTO delivered_sources(subscription_id,source_type,source_id) VALUES(?,'recording',?)").run(row.subscription_id,row.meeting_id);
     if (existing?.payload_json) {
       const saved = JSON.parse(existing.payload_json);
       return { channel: subscription.channel, callbackUrl: subscription.callback_url, headers: saved.headers, body: saved.body, shareExpiresAt: existing.share_expires_at };
@@ -214,7 +220,7 @@ async function sendMaterialized(materialized, fetchImpl, timeoutMs) {
 }
 
 async function deliver(store, baseUrl, row, fetchImpl, timeoutMs, now) {
-  const delivery = materializeDelivery(store, row, baseUrl, now());
+  let delivery;try{delivery=materializeDelivery(store,row,baseUrl,now())}catch(e){if(['content_unavailable','not_found'].includes(e.code))return;throw e}
   if (!delivery) {
     store.db.prepare('DELETE FROM subscription_deliveries WHERE event_id=?').run(row.event_id);
     return;
@@ -237,6 +243,7 @@ async function deliver(store, baseUrl, row, fetchImpl, timeoutMs, now) {
 }
 
 export async function drainSubscriptions(store, { baseUrl, fetchImpl = fetch, timeoutMs = 10000, limit = 20, now = () => Math.floor(Date.now() / 1000) } = {}) {
+  if(!baseUrl)return drainCollectionDeliveries(store,{baseUrl:null,fetchImpl,timeoutMs,limit,now});
   const normalized = publicBaseUrl(baseUrl);
   const rows = store.db.prepare(`SELECT d.event_id,d.subscription_id,d.meeting_id,d.attempts
     FROM subscription_deliveries d JOIN meeting_subscriptions s ON s.id=d.subscription_id
@@ -245,14 +252,14 @@ export async function drainSubscriptions(store, { baseUrl, fetchImpl = fetch, ti
       AND s.status='approved' AND m.state='completed' AND m.minutes IS NOT NULL
     ORDER BY d.created_at,d.event_id LIMIT ?`).all(now(), limit);
   for (const row of rows) await deliver(store, normalized, row, fetchImpl, timeoutMs, now);
-  return rows.length;
+  return rows.length + await drainCollectionDeliveries(store,{baseUrl:normalized,fetchImpl,timeoutMs,limit,now});
 }
 
 export function startSubscriptionWorker(store, { baseUrl = null, intervalMs = 3000, onError = () => {}, ...options } = {}) {
   if (!Number.isSafeInteger(intervalMs) || intervalMs < 1) throw new Error('invalid_interval');
   let active = false, stopped = false;
   const tick = async () => {
-    if (active || stopped || !baseUrl) return;
+    if (active || stopped) return;
     active = true;
     try { await drainSubscriptions(store, { baseUrl, ...options }); }
     catch { onError('subscription_delivery_failed'); }

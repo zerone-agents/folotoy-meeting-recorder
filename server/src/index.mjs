@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { MeetingStore } from './store.mjs';
 import { createMeetingRouter } from './routes.mjs';
 import { createRuntimeMinutes } from './runtime-minutes.mjs';
+import {createCollectionMinutesAdapter} from './collections/minutes.mjs';
 import { transcribe } from './asr.mjs';
 import { startWorkerPool } from './worker-pool.mjs';
 import { retentionFromEnv,storageLimitFromEnv,portFromEnv,requireToken,workerConcurrencyFromEnv } from './config.mjs';
@@ -33,7 +34,7 @@ let cert,key;if(!httpMode){cert=readFileSync(required('MEETING_TLS_CERT'));key=r
 process.umask(0o077);
 const {db}=prepareDataDirectory(process.env.MEETING_DATA_DIR??'./.data');
 const serviceLock=acquireServiceLock(db);
-const store=new MeetingStore(db,{storageLimitBytes});
+const store=new MeetingStore(db,{storageLimitBytes,retentionSeconds});
 /* Before first provisioning the public endpoint returns unavailable. A
  * 30-day restart allowance is fixed and stored with the signing key. */
 const timeKeys=new TimeKeyStore(store.db,{maxForwardSeconds:30*86400});
@@ -48,9 +49,9 @@ registerMinutesAgent(host,minutesProvider);
 const activeWork=new Map(),asrProgress=new Map();
 const shutdown=new AbortController();
 const meetingPublicBaseUrl=process.env.MEETING_PUBLIC_BASE_URL??null;
-host.app.route('/meeting-service',createMeetingRouter(store,{adminToken:admin,adminId:process.env.MEETING_ADMIN_ID??'local-admin',retentionSeconds,workerConcurrency,timeKeys,publicBaseUrl:meetingPublicBaseUrl,onDelete:id=>activeWork.get(id)?.abort(),getAsrProgress:id=>asrProgress.get(id)??null}));
+host.app.route('/meeting-service',createMeetingRouter(store,{adminToken:admin,adminId:process.env.MEETING_ADMIN_ID??'local-admin',retentionSeconds,workerConcurrency,timeKeys,publicBaseUrl:meetingPublicBaseUrl,onDelete:id=>activeWork.get('recording:'+id)?.abort(),getAsrProgress:id=>asrProgress.get(id)??null}));
 await host.start();
-const adapters={activeWork,asrProgress,shutdownSignal:shutdown.signal,asr:(audio,{signal,onDelta,durationSeconds})=>transcribe(audio,{withTimestamps:true,durationSeconds,apiKey:asrApiKey,baseURL:process.env.MEETING_ASR_BASE_URL,model:process.env.MEETING_ASR_MODEL,signal,onDelta}),minutes:createRuntimeMinutes(host,runtimeKey,{cacheScope:`${minutesProvider.baseURL}:${minutesProvider.model}:prompt-v1`})};
+const adapters={activeWork,asrProgress,shutdownSignal:shutdown.signal,asr:(audio,{signal,onDelta,durationSeconds})=>transcribe(audio,{withTimestamps:true,durationSeconds,apiKey:asrApiKey,baseURL:process.env.MEETING_ASR_BASE_URL,model:process.env.MEETING_ASR_MODEL,signal,onDelta}),collectionMinutes:createCollectionMinutesAdapter(host,runtimeKey,{cacheScope:`${minutesProvider.baseURL}:${minutesProvider.model}:collection-prompt-v1`}),minutes:createRuntimeMinutes(host,runtimeKey,{cacheScope:`${minutesProvider.baseURL}:${minutesProvider.model}:prompt-v1`})};
 let stopping=false;
 const publicFetch=createPublicFetch(host.app.fetch,{isStopping:()=>stopping});
 let server;

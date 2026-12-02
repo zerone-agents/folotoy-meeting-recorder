@@ -1,30 +1,10 @@
 import { createHash } from 'node:crypto';
 import { validateMinutes } from './minutes.mjs';
 import { locateModelEvidence } from './evidence.mjs';
+import {requestRuntimeMinutes} from './runtime-request.mjs';
+export {parseMinutesJson} from './runtime-request.mjs';
 
 const DEFAULT_BATCH_MAX_POINTS = 200_000;
-
-const MAX_RUNTIME_BODY_BYTES = 1024 * 1024;
-
-async function readRuntimeBody(stream) {
- if(!stream)return {body:'',truncated:false};
- const reader=stream.getReader();
- const decoder=new TextDecoder();
- let remaining=MAX_RUNTIME_BODY_BYTES,body='';
- try {
-  for(;;){
-   const {done,value}=await reader.read();
-   if(done)return {body:body+decoder.decode(),truncated:false};
-   if(value.byteLength>remaining){
-    body+=decoder.decode(value.subarray(0,remaining),{stream:true});
-    void reader.cancel().catch(()=>{});
-    return {body,truncated:true};
-   }
-   body+=decoder.decode(value,{stream:true});
-   remaining-=value.byteLength;
-  }
- }finally{reader.releaseLock()}
-}
 
 /** Bound each model request while keeping the original version and segment IDs. */
 export function transcriptBatches(transcript, maxPoints=DEFAULT_BATCH_MAX_POINTS) {
@@ -41,13 +21,6 @@ export function transcriptBatches(transcript, maxPoints=DEFAULT_BATCH_MAX_POINTS
 
 function mergeMeeting(results){const keys=['topic','date','duration','format','participants'],meeting={};for(const key of keys){const values=new Set(results.map(r=>r.meeting?.[key]).filter(v=>typeof v==='string'&&v.trim()&&v.trim()!=='待确认').map(v=>v.trim()));meeting[key]=values.size===1?[...values][0]:'待确认'}return meeting}
 
-/** Accept a complete JSON document or one complete fenced JSON block only. */
-export function parseMinutesJson(text){
- if(typeof text!=='string')throw new Error('minutes_invalid_json');
- const fenced=/^\s*```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*\s*$/i.exec(text);
- try{return JSON.parse(fenced?fenced[1]:text)}catch{throw new Error('minutes_invalid_json')}
-}
-
 /** Each batch is validated against its own original segments before combining. */
 export function createRuntimeMinutes(host,runtimeKey,{maxPoints=DEFAULT_BATCH_MAX_POINTS,cacheScope='step-3.7-flash:prompt-v1'}={}){
  return async (transcript,{signal,checkpoint,onFailure}={})=>{
@@ -58,34 +31,7 @@ export function createRuntimeMinutes(host,runtimeKey,{maxPoints=DEFAULT_BATCH_MA
    const key=createHash('sha256').update(JSON.stringify({cacheScope,prompt})).digest('hex');
    const prior=checkpoint?.get(key);
    if(prior!==null&&prior!==undefined){let parsed;try{parsed=JSON.parse(prior)}catch{throw new Error('invalid_minutes')};results.push(validateMinutes(parsed,part,false,null));continue;}
-   const path='/v1/agents/minutes/runs';
-   const requestBody=JSON.stringify({message:prompt});
-   let status=null,responseBody=null,responseTruncated=false,valid;
-   try {
-    const res=await host.app.request(path,{method:'POST',signal,headers:{'content-type':'application/json','accept':'application/json','x-api-key':runtimeKey},body:requestBody});
-    status=res.status;
-    ({body:responseBody,truncated:responseTruncated}=await readRuntimeBody(res.body));
-    if(responseTruncated)throw new Error('minutes_response_too_large');
-    if(!res.ok)throw new Error('minutes_provider_failed');
-    const data=JSON.parse(responseBody);
-    const legacySuccess=data && data.state===undefined && typeof data.runId==='string' && data.runId.length>0 && typeof data.sessionId==='string' && data.sessionId.length>0 && Number.isSafeInteger(data.numTurns) && data.numTurns>0;
-    if(!data||typeof data!=='object'||(data.state!=='completed'&&!legacySuccess)||typeof data.text!=='string'||!data.text.trim())throw new Error('minutes_incomplete');
-    const parsed=parseMinutesJson(data.text);
-    valid=validateMinutes(locateModelEvidence(parsed,part),part,false,null);
-   }catch(error){
-    if(!signal?.aborted&&onFailure){
-     const bytes=Buffer.from(requestBody);
-     const requestTruncated=bytes.length>MAX_RUNTIME_BODY_BYTES;
-     onFailure({
-      event:'minutes_runtime_failure',
-      transcriptVersion:part.versionId,
-      error:error instanceof Error ? error.message : String(error),
-      request:{method:'POST',path,body:requestTruncated?new TextDecoder().decode(bytes.subarray(0,MAX_RUNTIME_BODY_BYTES),{stream:true}):requestBody,...(requestTruncated&&{truncated:true})},
-      response:status===null ? null : {status,body:responseBody,...(responseTruncated&&{truncated:true})},
-     });
-    }
-    throw error;
-   }
+   const valid=await requestRuntimeMinutes(host,{runtimeKey,prompt,signal,onFailure,diagnosticContext:{transcriptVersion:part.versionId},validate:parsed=>validateMinutes(locateModelEvidence(parsed,part),part,false,null)});
    if(signal?.aborted)throw signal.reason;
    checkpoint?.put(key,JSON.stringify(valid));results.push(valid);
   }

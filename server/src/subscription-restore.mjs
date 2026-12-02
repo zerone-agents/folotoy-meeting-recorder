@@ -17,6 +17,7 @@ export function readSubscriptionSnapshot(db){
   if(typeof row.id!=='string'||!row.id||ids.has(row.id)||!['webhook','wecom'].includes(row.channel)||!['pending','approved','revoked'].includes(row.status)||typeof row.name!=='string'||typeof row.callback_url!=='string'||!integer(row.created_at)||!integer(row.share_days)||row.share_days<1||row.share_days>365||![0,1].includes(row.include_transcript)||![0,1].includes(row.allow_download))invalid();
   if(row.reviewed_at!==null&&!integer(row.reviewed_at))invalid();
   if(row.channel==='wecom'&&(row.status==='pending'||row.callback_token!==null))invalid();
+  if(row.collection_mode!==undefined&&(!['legacy','collections'].includes(row.collection_mode)||![0,1].includes(row.collection_capability)))invalid();
   ids.add(row.id);
  }
  for(const row of deliveries){
@@ -48,7 +49,7 @@ export function restoreSubscriptionSnapshot(target,snapshot){
  target.exec('DELETE FROM subscription_deliveries; DELETE FROM wecom_rate_limits; DELETE FROM meeting_subscriptions');
  if(snapshot===null)return;
  const subscription=target.prepare('INSERT INTO meeting_subscriptions(id,name,callback_url,callback_token,status,created_at,reviewed_at,share_days,include_transcript,allow_download,channel) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
- for(const row of snapshot.subscriptions)subscription.run(row.id,row.name,row.callback_url,row.callback_token,row.status,row.created_at,row.reviewed_at,row.share_days,row.include_transcript,row.allow_download,row.channel);
+ for(const row of snapshot.subscriptions){subscription.run(row.id,row.name,row.callback_url,row.callback_token,row.status,row.created_at,row.reviewed_at,row.share_days,row.include_transcript,row.allow_download,row.channel);target.prepare('UPDATE meeting_subscriptions SET collection_mode=?,collection_capability=? WHERE id=?').run(row.collection_mode??'legacy',row.collection_capability??0,row.id);}
  const delivery=target.prepare('INSERT INTO subscription_deliveries(event_id,subscription_id,meeting_id,meeting_generation,attempts,next_attempt_at,created_at,delivered_at,last_error,payload_json,share_expires_at,failed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
  for(const row of snapshot.deliveries)delivery.run(row.event_id,row.subscription_id,row.meeting_id,row.meeting_generation,row.attempts,row.next_attempt_at,row.created_at,row.delivered_at,row.last_error,row.payload_json,row.share_expires_at,row.failed_at);
  const rate=target.prepare('INSERT INTO wecom_rate_limits(webhook_hash,next_allowed_at) VALUES(?,?)');

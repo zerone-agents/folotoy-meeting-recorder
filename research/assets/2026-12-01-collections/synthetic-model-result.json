@@ -1,0 +1,1190 @@
+{
+  "fixture": "collection-four-parts",
+  "baseURL": "https://api.stepfun.com/step_plan/v1",
+  "model": "step-3.7-flash",
+  "asrCalls": 0,
+  "providerAttempts": 5,
+  "revisions": [
+    {
+      "revision": 1,
+      "coveredCount": 1,
+      "elapsedMs": 49138,
+      "minutes": {
+        "summary": "本次会议确定在客服组试点会议录音卡，明确李明负责原型开发并于周五交付，王芳负责整理测试清单。",
+        "meeting": {
+          "topic": "客服组会议录音卡试点工作讨论",
+          "format": "未明确",
+          "participants": "李明、王芳",
+          "date": "2026-11-30 00:53 UTC（设备标记可信）",
+          "duration": "约1秒（有效录音时长）"
+        },
+        "openQuestions": [
+          "李明负责原型交付的“周五”具体日期未明确",
+          "王芳负责整理测试清单的完成期限未明确",
+          "客服组试点会议录音卡的具体启动时间未明确",
+          "除李明、王芳外的其余参会人员身份未明确"
+        ],
+        "discussion": [],
+        "decisions": [
+          {
+            "itemId": "d1",
+            "text": "先在客服组试点会议录音卡",
+            "evidence": [
+              {
+                "recordingId": "part-a",
+                "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 19,
+                "quote": "  我们决定先在客服组试点会议录音卡。"
+              }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "itemId": "a1",
+            "text": "负责会议录音卡原型开发，于周五交付",
+            "evidence": [
+              {
+                "recordingId": "part-a",
+                "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 12,
+                "quote": "李明负责原型，周五交付。"
+              }
+            ],
+            "owner": "李明",
+            "priority": "待确认",
+            "due": "周五（具体日期未明确）"
+          },
+          {
+            "itemId": "a2",
+            "text": "负责整理会议录音卡测试清单",
+            "evidence": [
+              {
+                "recordingId": "part-a",
+                "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                "segmentId": "s2",
+                "start": 0,
+                "end": 14,
+                "quote": "\n  王芳负责整理测试清单。"
+              }
+            ],
+            "owner": "王芳",
+            "priority": "待确认",
+            "due": "待确认"
+          }
+        ],
+        "changes": [],
+        "snapshot": {
+          "snapshotId": "1ec587fc-ed5b-4ebc-bc38-d73987cb5c34",
+          "collectionId": "c40b480d-40de-45fa-b4c8-88e71008f42d",
+          "revision": 1,
+          "membershipEpoch": 1,
+          "members": [
+            {
+              "recordingId": "part-a",
+              "transcriptVersion": "7d1c65ec-31cc-4306-a448-eaf585195a32"
+            }
+          ],
+          "inputHash": "e91c3ae5b71938c572a84e4e5b19f10173b265dd67674345a6fe1d5d7db27ce6"
+        },
+        "coverage": {
+          "coveredCount": 1,
+          "durationSeconds": 1,
+          "wallClockSeconds": 1
+        },
+        "incomplete": false,
+        "incompleteReason": null,
+        "reviewRequired": true,
+        "reviewReasons": [
+          "automatic_transcript",
+          "semantic_support_unverified"
+        ]
+      }
+    },
+    {
+      "revision": 2,
+      "coveredCount": 2,
+      "elapsedMs": 59068,
+      "minutes": {
+        "summary": "本次会议确定在客服组试点会议录音卡；明确李明负责原型开发，原定周五交付后延期至下周一，王芳负责整理测试清单，陈晨负责线上培训材料。",
+        "meeting": {
+          "topic": "客服组会议录音卡试点工作讨论",
+          "format": "未明确",
+          "participants": "李明、王芳、陈晨",
+          "date": "2026-11-30 00:53 UTC（设备标记可信）",
+          "duration": "约2秒（有效录音时长）"
+        },
+        "openQuestions": [
+          "李明负责原型交付的“下周一”具体日期未明确",
+          "王芳负责整理测试清单的完成期限未明确",
+          "客服组试点会议录音卡的具体启动时间未明确",
+          "除李明、王芳、陈晨外的其余参会人员身份未明确"
+        ],
+        "discussion": [
+          {
+            "itemId": "ds1",
+            "text": "会议补充调整了会议录音卡原型的交付时间，新增了线上培训材料的负责人。",
+            "evidence": [
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 28,
+                "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+              },
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 16,
+                "quote": "\n\n另外，陈晨负责线上培训材料。"
+              }
+            ],
+            "heading": "试点工作安排调整"
+          }
+        ],
+        "decisions": [
+          {
+            "itemId": "d1",
+            "text": "先在客服组试点会议录音卡",
+            "evidence": [
+              {
+                "recordingId": "part-a",
+                "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 19,
+                "quote": "  我们决定先在客服组试点会议录音卡。"
+              },
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 28,
+                "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+              }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "itemId": "a1",
+            "text": "负责会议录音卡原型开发，于下周一交付",
+            "evidence": [
+              {
+                "recordingId": "part-a",
+                "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 12,
+                "quote": "李明负责原型，周五交付。"
+              },
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 28,
+                "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+              }
+            ],
+            "owner": "李明",
+            "priority": "待确认",
+            "due": "下周一（具体日期未明确）"
+          },
+          {
+            "itemId": "a2",
+            "text": "负责整理会议录音卡测试清单",
+            "evidence": [
+              {
+                "recordingId": "part-a",
+                "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                "segmentId": "s2",
+                "start": 0,
+                "end": 14,
+                "quote": "\n  王芳负责整理测试清单。"
+              },
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 28,
+                "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+              }
+            ],
+            "owner": "王芳",
+            "priority": "待确认",
+            "due": "待确认"
+          },
+          {
+            "itemId": "a3",
+            "text": "负责会议录音卡线上培训材料",
+            "evidence": [
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 16,
+                "quote": "\n\n另外，陈晨负责线上培训材料。"
+              }
+            ],
+            "owner": "陈晨",
+            "priority": "待确认",
+            "due": "待确认"
+          }
+        ],
+        "changes": [
+          {
+            "itemId": "d1",
+            "action": "update",
+            "targetIds": [
+              "d1"
+            ],
+            "reason": "新增新段对试点计划的补充依据，确认试点安排未变更",
+            "previousItem": {
+              "itemId": "d1",
+              "text": "先在客服组试点会议录音卡",
+              "evidence": [
+                {
+                  "recordingId": "part-a",
+                  "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                  "segmentId": "s0",
+                  "start": 0,
+                  "end": 19,
+                  "quote": "  我们决定先在客服组试点会议录音卡。"
+                }
+              ]
+            }
+          },
+          {
+            "itemId": "a1",
+            "action": "update",
+            "targetIds": [
+              "a1"
+            ],
+            "reason": "新段明确原型交付时间由周五延期至下周一",
+            "previousItem": {
+              "itemId": "a1",
+              "text": "负责会议录音卡原型开发，于周五交付",
+              "evidence": [
+                {
+                  "recordingId": "part-a",
+                  "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                  "segmentId": "s1",
+                  "start": 0,
+                  "end": 12,
+                  "quote": "李明负责原型，周五交付。"
+                }
+              ],
+              "owner": "李明",
+              "priority": "待确认",
+              "due": "周五（具体日期未明确）"
+            }
+          },
+          {
+            "itemId": "a2",
+            "action": "update",
+            "targetIds": [
+              "a2"
+            ],
+            "reason": "新段明确其他负责人不变，确认王芳的测试清单整理任务仍有效",
+            "previousItem": {
+              "itemId": "a2",
+              "text": "负责整理会议录音卡测试清单",
+              "evidence": [
+                {
+                  "recordingId": "part-a",
+                  "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                  "segmentId": "s2",
+                  "start": 0,
+                  "end": 14,
+                  "quote": "\n  王芳负责整理测试清单。"
+                }
+              ],
+              "owner": "王芳",
+              "priority": "待确认",
+              "due": "待确认"
+            }
+          }
+        ],
+        "snapshot": {
+          "snapshotId": "f1cf957e-95b8-4b2b-8fa8-9d1c0ea90930",
+          "collectionId": "c40b480d-40de-45fa-b4c8-88e71008f42d",
+          "revision": 2,
+          "membershipEpoch": 2,
+          "members": [
+            {
+              "recordingId": "part-a",
+              "transcriptVersion": "7d1c65ec-31cc-4306-a448-eaf585195a32"
+            },
+            {
+              "recordingId": "part-b",
+              "transcriptVersion": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c"
+            }
+          ],
+          "inputHash": "0235cba1420e913ef065a5026b19164cab5c0f335cebe02e6eb512b364a32ce7"
+        },
+        "coverage": {
+          "coveredCount": 2,
+          "durationSeconds": 2,
+          "wallClockSeconds": 62
+        },
+        "incomplete": false,
+        "incompleteReason": null,
+        "reviewRequired": true,
+        "reviewReasons": [
+          "automatic_transcript",
+          "semantic_support_unverified"
+        ]
+      }
+    },
+    {
+      "revision": 3,
+      "coveredCount": 3,
+      "elapsedMs": 76072,
+      "minutes": {
+        "summary": "本次会议确定在客服组试点会议录音卡；明确李明负责原型开发，原定周五交付后延期至下周一，王芳负责整理测试清单，陈晨负责线上培训材料；调整会议录音卡培训方案，取消线下培训及线下会场，改为由陈晨组织线上答疑，培训材料仍由陈晨准备。",
+        "meeting": {
+          "topic": "客服组会议录音卡试点工作讨论",
+          "format": "未明确",
+          "participants": "李明、王芳、陈晨",
+          "date": "2026-11-30 00:53 UTC（设备标记可信）",
+          "duration": "约3秒（有效录音时长）"
+        },
+        "openQuestions": [
+          "李明负责原型交付的“下周一”具体日期未明确",
+          "王芳负责整理测试清单的完成期限未明确",
+          "客服组试点会议录音卡的具体启动时间未明确",
+          "除李明、王芳、陈晨外的其余参会人员身份未明确"
+        ],
+        "discussion": [
+          {
+            "itemId": "ds1",
+            "text": "会议补充调整了会议录音卡原型的交付时间，新增了线上培训材料的负责人。",
+            "evidence": [
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 28,
+                "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+              },
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 16,
+                "quote": "\n\n另外，陈晨负责线上培训材料。"
+              }
+            ],
+            "heading": "试点工作安排调整"
+          },
+          {
+            "itemId": "ds2",
+            "text": "会议对会议录音卡培训方案进行调整，取消线下培训，不安排线下会场，改为由陈晨组织线上答疑，培训材料仍由陈晨准备。",
+            "evidence": [
+              {
+                "recordingId": "part-c",
+                "versionId": "e33921fb-1f05-4ada-9f2a-b527d50f6b75",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 22,
+                "quote": "培训方案调整：取消线下培训，不安排线下会场。"
+              },
+              {
+                "recordingId": "part-c",
+                "versionId": "e33921fb-1f05-4ada-9f2a-b527d50f6b75",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 20,
+                "quote": "改为陈晨组织线上答疑，材料仍由陈晨准备。"
+              }
+            ],
+            "heading": "培训方案调整"
+          }
+        ],
+        "decisions": [
+          {
+            "itemId": "d1",
+            "text": "先在客服组试点会议录音卡",
+            "evidence": [
+              {
+                "recordingId": "part-a",
+                "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 19,
+                "quote": "  我们决定先在客服组试点会议录音卡。"
+              },
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 28,
+                "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+              }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "itemId": "a1",
+            "text": "负责会议录音卡原型开发，于下周一交付",
+            "evidence": [
+              {
+                "recordingId": "part-a",
+                "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 12,
+                "quote": "李明负责原型，周五交付。"
+              },
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 28,
+                "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+              }
+            ],
+            "owner": "李明",
+            "priority": "待确认",
+            "due": "下周一（具体日期未明确）"
+          },
+          {
+            "itemId": "a2",
+            "text": "负责整理会议录音卡测试清单",
+            "evidence": [
+              {
+                "recordingId": "part-a",
+                "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                "segmentId": "s2",
+                "start": 0,
+                "end": 14,
+                "quote": "\n  王芳负责整理测试清单。"
+              },
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 28,
+                "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+              }
+            ],
+            "owner": "王芳",
+            "priority": "待确认",
+            "due": "待确认"
+          },
+          {
+            "itemId": "a3",
+            "text": "负责会议录音卡线上培训材料，并组织线上答疑",
+            "evidence": [
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 16,
+                "quote": "\n\n另外，陈晨负责线上培训材料。"
+              },
+              {
+                "recordingId": "part-c",
+                "versionId": "e33921fb-1f05-4ada-9f2a-b527d50f6b75",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 22,
+                "quote": "培训方案调整：取消线下培训，不安排线下会场。"
+              },
+              {
+                "recordingId": "part-c",
+                "versionId": "e33921fb-1f05-4ada-9f2a-b527d50f6b75",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 20,
+                "quote": "改为陈晨组织线上答疑，材料仍由陈晨准备。"
+              }
+            ],
+            "owner": "陈晨",
+            "priority": "待确认",
+            "due": "待确认"
+          }
+        ],
+        "changes": [
+          {
+            "itemId": "ds1",
+            "action": "keep",
+            "targetIds": [
+              "ds1"
+            ],
+            "previousItem": {
+              "itemId": "ds1",
+              "text": "会议补充调整了会议录音卡原型的交付时间，新增了线上培训材料的负责人。",
+              "evidence": [
+                {
+                  "recordingId": "part-b",
+                  "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                  "segmentId": "s0",
+                  "start": 0,
+                  "end": 28,
+                  "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+                },
+                {
+                  "recordingId": "part-b",
+                  "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                  "segmentId": "s1",
+                  "start": 0,
+                  "end": 16,
+                  "quote": "\n\n另外，陈晨负责线上培训材料。"
+                }
+              ],
+              "heading": "试点工作安排调整"
+            }
+          },
+          {
+            "itemId": "d1",
+            "action": "keep",
+            "targetIds": [
+              "d1"
+            ],
+            "previousItem": {
+              "itemId": "d1",
+              "text": "先在客服组试点会议录音卡",
+              "evidence": [
+                {
+                  "recordingId": "part-a",
+                  "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                  "segmentId": "s0",
+                  "start": 0,
+                  "end": 19,
+                  "quote": "  我们决定先在客服组试点会议录音卡。"
+                },
+                {
+                  "recordingId": "part-b",
+                  "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                  "segmentId": "s0",
+                  "start": 0,
+                  "end": 28,
+                  "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+                }
+              ]
+            }
+          },
+          {
+            "itemId": "a1",
+            "action": "keep",
+            "targetIds": [
+              "a1"
+            ],
+            "previousItem": {
+              "itemId": "a1",
+              "text": "负责会议录音卡原型开发，于下周一交付",
+              "evidence": [
+                {
+                  "recordingId": "part-a",
+                  "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                  "segmentId": "s1",
+                  "start": 0,
+                  "end": 12,
+                  "quote": "李明负责原型，周五交付。"
+                },
+                {
+                  "recordingId": "part-b",
+                  "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                  "segmentId": "s0",
+                  "start": 0,
+                  "end": 28,
+                  "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+                }
+              ],
+              "owner": "李明",
+              "priority": "待确认",
+              "due": "下周一（具体日期未明确）"
+            }
+          },
+          {
+            "itemId": "a2",
+            "action": "keep",
+            "targetIds": [
+              "a2"
+            ],
+            "previousItem": {
+              "itemId": "a2",
+              "text": "负责整理会议录音卡测试清单",
+              "evidence": [
+                {
+                  "recordingId": "part-a",
+                  "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                  "segmentId": "s2",
+                  "start": 0,
+                  "end": 14,
+                  "quote": "\n  王芳负责整理测试清单。"
+                },
+                {
+                  "recordingId": "part-b",
+                  "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                  "segmentId": "s0",
+                  "start": 0,
+                  "end": 28,
+                  "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+                }
+              ],
+              "owner": "王芳",
+              "priority": "待确认",
+              "due": "待确认"
+            }
+          },
+          {
+            "itemId": "a3",
+            "action": "update",
+            "targetIds": [
+              "a3"
+            ],
+            "reason": "新段明确培训方案调整，取消线下培训，陈晨除准备培训材料外还需承担组织线上答疑的任务",
+            "previousItem": {
+              "itemId": "a3",
+              "text": "负责会议录音卡线上培训材料",
+              "evidence": [
+                {
+                  "recordingId": "part-b",
+                  "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                  "segmentId": "s1",
+                  "start": 0,
+                  "end": 16,
+                  "quote": "\n\n另外，陈晨负责线上培训材料。"
+                }
+              ],
+              "owner": "陈晨",
+              "priority": "待确认",
+              "due": "待确认"
+            }
+          }
+        ],
+        "snapshot": {
+          "snapshotId": "dfa78fbc-c402-4977-bb30-46f6eea41ed8",
+          "collectionId": "c40b480d-40de-45fa-b4c8-88e71008f42d",
+          "revision": 3,
+          "membershipEpoch": 3,
+          "members": [
+            {
+              "recordingId": "part-a",
+              "transcriptVersion": "7d1c65ec-31cc-4306-a448-eaf585195a32"
+            },
+            {
+              "recordingId": "part-b",
+              "transcriptVersion": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c"
+            },
+            {
+              "recordingId": "part-c",
+              "transcriptVersion": "e33921fb-1f05-4ada-9f2a-b527d50f6b75"
+            }
+          ],
+          "inputHash": "9dac00aae05180aed72ff676dc053e8a9d8531609511978638ca33e85f34daec"
+        },
+        "coverage": {
+          "coveredCount": 3,
+          "durationSeconds": 3,
+          "wallClockSeconds": 123
+        },
+        "incomplete": false,
+        "incompleteReason": null,
+        "reviewRequired": true,
+        "reviewReasons": [
+          "automatic_transcript",
+          "semantic_support_unverified"
+        ]
+      }
+    },
+    {
+      "revision": 4,
+      "coveredCount": 4,
+      "elapsedMs": 97344,
+      "minutes": {
+        "summary": "本次会议确认会议录音卡试点范围仍为客服组；明确李明负责原型开发，交付时间由原定周五延期至下周一，王芳负责整理测试清单，陈晨负责准备线上培训材料并组织线上答疑；培训方案维持此前调整结果，取消线下培训及线下会场，由陈晨组织线上答疑。",
+        "meeting": {
+          "topic": "客服组会议录音卡试点工作讨论",
+          "format": "未明确",
+          "participants": "李明、王芳、陈晨",
+          "date": "2026-11-30 00:53 UTC（设备标记可信）",
+          "duration": "约4秒（有效录音时长）"
+        },
+        "openQuestions": [
+          "李明负责原型交付的“下周一”具体日期未明确",
+          "王芳负责整理测试清单的完成期限未明确",
+          "客服组试点会议录音卡的具体启动时间未明确",
+          "除李明、王芳、陈晨外的其余参会人员身份未明确"
+        ],
+        "discussion": [
+          {
+            "itemId": "ds1",
+            "text": "会议补充调整了会议录音卡原型的交付时间，新增了线上培训材料的负责人。",
+            "evidence": [
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 28,
+                "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+              },
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 16,
+                "quote": "\n\n另外，陈晨负责线上培训材料。"
+              }
+            ],
+            "heading": "试点工作安排调整"
+          },
+          {
+            "itemId": "ds2",
+            "text": "会议对会议录音卡培训方案进行调整，取消线下培训，不安排线下会场，改为由陈晨组织线上答疑，培训材料仍由陈晨准备。",
+            "evidence": [
+              {
+                "recordingId": "part-c",
+                "versionId": "e33921fb-1f05-4ada-9f2a-b527d50f6b75",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 22,
+                "quote": "培训方案调整：取消线下培训，不安排线下会场。"
+              },
+              {
+                "recordingId": "part-c",
+                "versionId": "e33921fb-1f05-4ada-9f2a-b527d50f6b75",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 20,
+                "quote": "改为陈晨组织线上答疑，材料仍由陈晨准备。"
+              }
+            ],
+            "heading": "培训方案调整"
+          },
+          {
+            "itemId": "ds3",
+            "text": "会议确认会议录音卡试点范围仍为客服组，并重申各负责人任务分工：李明负责原型开发并于下周一交付，王芳负责维护测试清单，陈晨负责准备培训材料并组织线上答疑。",
+            "evidence": [
+              {
+                "recordingId": "part-d",
+                "versionId": "351da7d3-859a-4c2a-b585-56b1c865c6c9",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 15,
+                "quote": "最后确认：试点范围仍是客服组。"
+              },
+              {
+                "recordingId": "part-d",
+                "versionId": "351da7d3-859a-4c2a-b585-56b1c865c6c9",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 33,
+                "quote": "李明下周一交付原型，王芳维护测试清单，陈晨准备材料并组织线上答疑。"
+              }
+            ],
+            "heading": "试点范围与任务分工确认"
+          }
+        ],
+        "decisions": [
+          {
+            "itemId": "d1",
+            "text": "在客服组试点会议录音卡",
+            "evidence": [
+              {
+                "recordingId": "part-a",
+                "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 19,
+                "quote": "  我们决定先在客服组试点会议录音卡。"
+              },
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 28,
+                "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+              },
+              {
+                "recordingId": "part-d",
+                "versionId": "351da7d3-859a-4c2a-b585-56b1c865c6c9",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 15,
+                "quote": "最后确认：试点范围仍是客服组。"
+              }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "itemId": "a1",
+            "text": "负责会议录音卡原型开发，于下周一交付",
+            "evidence": [
+              {
+                "recordingId": "part-a",
+                "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 12,
+                "quote": "李明负责原型，周五交付。"
+              },
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 28,
+                "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+              },
+              {
+                "recordingId": "part-d",
+                "versionId": "351da7d3-859a-4c2a-b585-56b1c865c6c9",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 33,
+                "quote": "李明下周一交付原型，王芳维护测试清单，陈晨准备材料并组织线上答疑。"
+              }
+            ],
+            "owner": "李明",
+            "priority": "待确认",
+            "due": "下周一（具体日期未明确）"
+          },
+          {
+            "itemId": "a2",
+            "text": "负责整理会议录音卡测试清单",
+            "evidence": [
+              {
+                "recordingId": "part-a",
+                "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                "segmentId": "s2",
+                "start": 0,
+                "end": 14,
+                "quote": "\n  王芳负责整理测试清单。"
+              },
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 28,
+                "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+              },
+              {
+                "recordingId": "part-d",
+                "versionId": "351da7d3-859a-4c2a-b585-56b1c865c6c9",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 33,
+                "quote": "李明下周一交付原型，王芳维护测试清单，陈晨准备材料并组织线上答疑。"
+              }
+            ],
+            "owner": "王芳",
+            "priority": "待确认",
+            "due": "待确认"
+          },
+          {
+            "itemId": "a3",
+            "text": "负责会议录音卡线上培训材料，并组织线上答疑",
+            "evidence": [
+              {
+                "recordingId": "part-b",
+                "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 16,
+                "quote": "\n\n另外，陈晨负责线上培训材料。"
+              },
+              {
+                "recordingId": "part-c",
+                "versionId": "e33921fb-1f05-4ada-9f2a-b527d50f6b75",
+                "segmentId": "s0",
+                "start": 0,
+                "end": 22,
+                "quote": "培训方案调整：取消线下培训，不安排线下会场。"
+              },
+              {
+                "recordingId": "part-c",
+                "versionId": "e33921fb-1f05-4ada-9f2a-b527d50f6b75",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 20,
+                "quote": "改为陈晨组织线上答疑，材料仍由陈晨准备。"
+              },
+              {
+                "recordingId": "part-d",
+                "versionId": "351da7d3-859a-4c2a-b585-56b1c865c6c9",
+                "segmentId": "s1",
+                "start": 0,
+                "end": 33,
+                "quote": "李明下周一交付原型，王芳维护测试清单，陈晨准备材料并组织线上答疑。"
+              }
+            ],
+            "owner": "陈晨",
+            "priority": "待确认",
+            "due": "待确认"
+          }
+        ],
+        "changes": [
+          {
+            "itemId": "ds1",
+            "action": "keep",
+            "targetIds": [
+              "ds1"
+            ],
+            "previousItem": {
+              "itemId": "ds1",
+              "text": "会议补充调整了会议录音卡原型的交付时间，新增了线上培训材料的负责人。",
+              "evidence": [
+                {
+                  "recordingId": "part-b",
+                  "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                  "segmentId": "s0",
+                  "start": 0,
+                  "end": 28,
+                  "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+                },
+                {
+                  "recordingId": "part-b",
+                  "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                  "segmentId": "s1",
+                  "start": 0,
+                  "end": 16,
+                  "quote": "\n\n另外，陈晨负责线上培训材料。"
+                }
+              ],
+              "heading": "试点工作安排调整"
+            }
+          },
+          {
+            "itemId": "ds2",
+            "action": "keep",
+            "targetIds": [
+              "ds2"
+            ],
+            "previousItem": {
+              "itemId": "ds2",
+              "text": "会议对会议录音卡培训方案进行调整，取消线下培训，不安排线下会场，改为由陈晨组织线上答疑，培训材料仍由陈晨准备。",
+              "evidence": [
+                {
+                  "recordingId": "part-c",
+                  "versionId": "e33921fb-1f05-4ada-9f2a-b527d50f6b75",
+                  "segmentId": "s0",
+                  "start": 0,
+                  "end": 22,
+                  "quote": "培训方案调整：取消线下培训，不安排线下会场。"
+                },
+                {
+                  "recordingId": "part-c",
+                  "versionId": "e33921fb-1f05-4ada-9f2a-b527d50f6b75",
+                  "segmentId": "s1",
+                  "start": 0,
+                  "end": 20,
+                  "quote": "改为陈晨组织线上答疑，材料仍由陈晨准备。"
+                }
+              ],
+              "heading": "培训方案调整"
+            }
+          },
+          {
+            "itemId": "d1",
+            "action": "update",
+            "targetIds": [
+              "d1"
+            ],
+            "reason": "新段明确确认会议录音卡试点范围仍为客服组，补充相关依据",
+            "previousItem": {
+              "itemId": "d1",
+              "text": "先在客服组试点会议录音卡",
+              "evidence": [
+                {
+                  "recordingId": "part-a",
+                  "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                  "segmentId": "s0",
+                  "start": 0,
+                  "end": 19,
+                  "quote": "  我们决定先在客服组试点会议录音卡。"
+                },
+                {
+                  "recordingId": "part-b",
+                  "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                  "segmentId": "s0",
+                  "start": 0,
+                  "end": 28,
+                  "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+                }
+              ]
+            }
+          },
+          {
+            "itemId": "a1",
+            "action": "update",
+            "targetIds": [
+              "a1"
+            ],
+            "reason": "新段重申李明负责会议录音卡原型开发并于下周一交付，补充相关依据",
+            "previousItem": {
+              "itemId": "a1",
+              "text": "负责会议录音卡原型开发，于下周一交付",
+              "evidence": [
+                {
+                  "recordingId": "part-a",
+                  "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                  "segmentId": "s1",
+                  "start": 0,
+                  "end": 12,
+                  "quote": "李明负责原型，周五交付。"
+                },
+                {
+                  "recordingId": "part-b",
+                  "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                  "segmentId": "s0",
+                  "start": 0,
+                  "end": 28,
+                  "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+                }
+              ],
+              "owner": "李明",
+              "priority": "待确认",
+              "due": "下周一（具体日期未明确）"
+            }
+          },
+          {
+            "itemId": "a2",
+            "action": "update",
+            "targetIds": [
+              "a2"
+            ],
+            "reason": "新段重申王芳负责整理（维护）会议录音卡测试清单，补充相关依据",
+            "previousItem": {
+              "itemId": "a2",
+              "text": "负责整理会议录音卡测试清单",
+              "evidence": [
+                {
+                  "recordingId": "part-a",
+                  "versionId": "7d1c65ec-31cc-4306-a448-eaf585195a32",
+                  "segmentId": "s2",
+                  "start": 0,
+                  "end": 14,
+                  "quote": "\n  王芳负责整理测试清单。"
+                },
+                {
+                  "recordingId": "part-b",
+                  "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                  "segmentId": "s0",
+                  "start": 0,
+                  "end": 28,
+                  "quote": "补充刚才的计划：李明的原型延期到下周一，其他负责人不变。"
+                }
+              ],
+              "owner": "王芳",
+              "priority": "待确认",
+              "due": "待确认"
+            }
+          },
+          {
+            "itemId": "a3",
+            "action": "update",
+            "targetIds": [
+              "a3"
+            ],
+            "reason": "新段重申陈晨负责准备会议录音卡培训材料并组织线上答疑，补充相关依据",
+            "previousItem": {
+              "itemId": "a3",
+              "text": "负责会议录音卡线上培训材料，并组织线上答疑",
+              "evidence": [
+                {
+                  "recordingId": "part-b",
+                  "versionId": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c",
+                  "segmentId": "s1",
+                  "start": 0,
+                  "end": 16,
+                  "quote": "\n\n另外，陈晨负责线上培训材料。"
+                },
+                {
+                  "recordingId": "part-c",
+                  "versionId": "e33921fb-1f05-4ada-9f2a-b527d50f6b75",
+                  "segmentId": "s0",
+                  "start": 0,
+                  "end": 22,
+                  "quote": "培训方案调整：取消线下培训，不安排线下会场。"
+                },
+                {
+                  "recordingId": "part-c",
+                  "versionId": "e33921fb-1f05-4ada-9f2a-b527d50f6b75",
+                  "segmentId": "s1",
+                  "start": 0,
+                  "end": 20,
+                  "quote": "改为陈晨组织线上答疑，材料仍由陈晨准备。"
+                }
+              ],
+              "owner": "陈晨",
+              "priority": "待确认",
+              "due": "待确认"
+            }
+          }
+        ],
+        "snapshot": {
+          "snapshotId": "000d13af-0e37-4211-8a2c-8a55262e80a8",
+          "collectionId": "c40b480d-40de-45fa-b4c8-88e71008f42d",
+          "revision": 4,
+          "membershipEpoch": 4,
+          "members": [
+            {
+              "recordingId": "part-a",
+              "transcriptVersion": "7d1c65ec-31cc-4306-a448-eaf585195a32"
+            },
+            {
+              "recordingId": "part-b",
+              "transcriptVersion": "6b1ee274-89e6-43fe-8e9b-7ccc2036260c"
+            },
+            {
+              "recordingId": "part-c",
+              "transcriptVersion": "e33921fb-1f05-4ada-9f2a-b527d50f6b75"
+            },
+            {
+              "recordingId": "part-d",
+              "transcriptVersion": "351da7d3-859a-4c2a-b585-56b1c865c6c9"
+            }
+          ],
+          "inputHash": "a1d80d344aa13703f6caac46b49bc79f35fc7801b6b9ecd646682fef616f7746"
+        },
+        "coverage": {
+          "coveredCount": 4,
+          "durationSeconds": 4,
+          "wallClockSeconds": 184
+        },
+        "incomplete": false,
+        "incompleteReason": null,
+        "reviewRequired": true,
+        "reviewReasons": [
+          "automatic_transcript",
+          "semantic_support_unverified"
+        ]
+      }
+    }
+  ],
+  "failures": [
+    {
+      "error": "invalid_minutes",
+      "responseStatus": 200
+    }
+  ],
+  "ok": true,
+  "semanticChecks": "markers only; manual semantic review still required",
+  "validationReplay": "all four checkpoints and nullable-deadline response pass final validator"
+}
