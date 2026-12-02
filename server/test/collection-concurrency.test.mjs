@@ -26,7 +26,7 @@ test('insert and retranscribe rebuild only the affected suffix, preserving origi
  s.db.prepare('INSERT INTO collection_edits VALUES(?,?,1,?)').run(c.id,first,'人工稿原文');
  add(addSource,'b',1796000060);s.collections.reconcileOwner('device');a.equal(s.collections.rebuildFromValidPrefix(c.id).parentRevision,1);
  let inputs=[];for(let i=0;i<2;i++)await processCollectionOne(s,c.id,{collectionMinutes:async data=>{inputs.push(data.next.recordingId);return raw()}});a.deepEqual(inputs,['b','c']);a.equal(s.db.prepare('SELECT markdown FROM collection_edits WHERE source_revision=?').get(first).markdown,'人工稿原文');
- s.adminRetranscribe('b');a.equal(s.collections.rebuildFromValidPrefix(c.id),null);s.publish(s.claim('b','queued'),JSON.stringify({versionId:'v_b2',segments:[{id:'s0',text:'修改'}],durationSeconds:60}));
+ s.adminRetranscribe('b');const waiting=s.collections.rebuildFromValidPrefix(c.id);a.equal(waiting.reuseRevision,1);a.equal(waiting.waitingForTranscript,true);a.deepEqual(waiting.snapshot.members.map(x=>x.recordingId),['a']);s.publish(s.claim('b','queued'),JSON.stringify({versionId:'v_b2',segments:[{id:'s0',text:'修改'}],durationSeconds:60}));
  a.equal(s.collections.rebuildFromValidPrefix(c.id).parentRevision,1);inputs=[];for(let i=0;i<2;i++)await processCollectionOne(s,c.id,{collectionMinutes:async data=>{inputs.push(data.next.recordingId);return raw()}});a.deepEqual(inputs,['b','c']);a.equal(s.db.prepare("SELECT count(*) n FROM transcript_versions WHERE meeting_id='b'").get().n,2);
 });
 test('saved runtime diagnostics are fenced and deleted with any previous-input dependency',t=>{

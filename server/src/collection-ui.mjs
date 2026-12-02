@@ -42,12 +42,15 @@ export function installCollectionUi(){
    const tabButtons=[];function selectTab(tab){state.tab=tab;transcript.hidden=tab!=='transcript';minutesPanel.hidden=tab!=='minutes';tabButtons.forEach((b,i)=>{b.setAttribute('aria-selected',String((i===0?'transcript':'minutes')===tab));b.className=(i===0?'transcript':'minutes')===tab?'active':''})}for(const [tab,name] of [['transcript','会议转录'],['minutes','会议纪要']]){const b=button(name,()=>selectTab(tab));b.setAttribute('role','tab');tabButtons.push(b);tabs.append(b)}panels.append(transcript,minutesPanel);selectTab(state.tab);detail.append(tabs,panels);
    const controls=el('div',undefined,'collection-toolbar');if(data.minutesMarkdown!==null){controls.append(button('编辑纪要',()=>{
     selectTab('minutes');const openEditor=minutes.querySelector('textarea');if(openEditor){openEditor.focus({preventScroll:true});return}
-    const editor=el('textarea');editor.className='minutes-editor';editor.value=data.minutesMarkdown;editor.setAttribute('aria-label','编辑累计纪要');editor.addEventListener('input',()=>{editingDirty=editor.value!==data.minutesMarkdown});
+    // A failed response cannot prove whether the server committed the submitted text.
+    let saveUncertain=false;
+    const editor=el('textarea');editor.className='minutes-editor';editor.value=data.minutesMarkdown;editor.setAttribute('aria-label','编辑累计纪要');editor.addEventListener('input',()=>{editingDirty=save.disabled||saveUncertain||editor.value!==data.minutesMarkdown});
     const save=button('保存修改',async()=>{
-     if(save.disabled)return;save.disabled=true;
+     if(save.disabled)return;save.disabled=true;editingDirty=true;
      try{const value=editor.value,result=await (await write('admin/collections/'+encodeURIComponent(id)+'/minutes',{sourceRevision:data.revision,editRevision:data.editRevision,markdown:value},'PUT')).json();if(gen!==viewGeneration||session!==sessionGeneration)return;
-      data.editRevision=result.editRevision;data.minutesMarkdown=value;editingDirty=editor.value!==value;status.textContent=editingDirty?'已保存提交内容，后续修改尚未保存。':'纪要已保存。';
-     }finally{save.disabled=false}
+      data.editRevision=result.editRevision;data.minutesMarkdown=value;saveUncertain=false;editingDirty=editor.value!==value;status.textContent=editingDirty?'已保存提交内容，后续修改尚未保存。':'纪要已保存。';
+     }catch(e){if(gen===viewGeneration&&session===sessionGeneration){saveUncertain=true;throw e}}
+     finally{save.disabled=false;if(gen===viewGeneration&&session===sessionGeneration)editingDirty=saveUncertain||editor.value!==data.minutesMarkdown}
     });
     minutes.replaceChildren(editor,save,button('取消编辑',async()=>{if(!cleanDraft())return;editingDirty=false;await view(id,{refresh:true})}));
    }),button('下载纪要',()=>download('admin/collections/'+encodeURIComponent(id)+'/minutes.md?revision='+data.revision,'会议纪要.md')),button('下载转录稿',()=>download('admin/collections/'+encodeURIComponent(id)+'/transcript.txt?revision='+data.revision,'会议转录.txt')),button('分享',()=>openShare(id,data.revision)))}

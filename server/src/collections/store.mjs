@@ -128,7 +128,9 @@ export class CollectionStore {
    }
   }
   const covered=parent?.covered_count??0;
-  if(covered===members.length)return {parentRevision:parent.revision,nextRecordingId:null,reuseRevision:parent.revision,minutes:previous,snapshot:this.revisionSnapshot(parent),transcripts};
+  // A valid prefix remains publishable while its next recording awaits ASR.
+  // Reuse normal leased publication, including its event watermark and outbox.
+  if(parent&&(covered===members.length||!transcripts.has(members[covered].id)))return {parentRevision:parent.revision,nextRecordingId:null,reuseRevision:parent.revision,minutes:previous,snapshot:this.revisionSnapshot(parent),transcripts,waitingForTranscript:covered<members.length};
   const nextRecordingId=members[covered].id;if(!transcripts.has(nextRecordingId))return null;
   const selected=ordered.slice(0,covered+1),inputHash=createHash('sha256').update(JSON.stringify(selected)).digest('hex');
   return {parentRevision:parent?.revision??null,nextRecordingId,previous,transcripts,snapshot:{snapshotId:randomUUID(),collectionId:id,revision:c.revision_counter+1,membershipEpoch:c.membership_epoch,members:selected,inputHash}};
@@ -141,7 +143,7 @@ export class CollectionStore {
    if(job.attempts>=3){this.db.prepare("UPDATE collection_jobs SET state='failed',last_error='attempt_limit',lease_token=NULL,lease_until=NULL WHERE collection_id=?").run(id);return null}
    const plan=this.rebuildFromValidPrefix(id,{modelKey});
    if(!plan){this.db.prepare("UPDATE collection_jobs SET state='waiting',lease_token=NULL,lease_until=NULL WHERE collection_id=?").run(id);return null}
-   if(plan.reuseRevision&&c.latest_revision===plan.reuseRevision&&c.source_version>c.revoked_through_version&&this.db.prepare("SELECT 1 FROM collection_events WHERE collection_id=? AND source_version=? AND event='meeting.minutes.completed' AND json_extract(details,'$.snapshot.snapshotId')=?").get(id,c.source_version,plan.snapshot.snapshotId)){this.db.prepare("UPDATE collection_jobs SET state='done',lease_token=NULL,lease_until=NULL WHERE collection_id=?").run(id);return null}
+   if(plan.reuseRevision&&c.latest_revision===plan.reuseRevision&&c.source_version>c.revoked_through_version&&this.db.prepare("SELECT 1 FROM collection_events WHERE collection_id=? AND source_version=? AND event='meeting.minutes.completed' AND json_extract(details,'$.snapshot.snapshotId')=?").get(id,c.source_version,plan.snapshot.snapshotId)){this.db.prepare('UPDATE collection_jobs SET state=?,lease_token=NULL,lease_until=NULL WHERE collection_id=?').run(plan.waitingForTranscript?'waiting':'done',id);return null}
    const token=randomUUID(),generation=job.generation+1,deadline=now+leaseSeconds;
    this.db.prepare("UPDATE collection_jobs SET state='running',generation=?,membership_epoch=?,lease_token=?,lease_until=?,parent_revision=?,input_hash=?,model_key=?,attempts=attempts+1,last_error=NULL WHERE collection_id=?").run(generation,c.membership_epoch,token,deadline,plan.parentRevision,plan.snapshot.inputHash,modelKey,id);
    this.db.prepare('UPDATE collections SET latest_revision=? WHERE id=?').run(plan.parentRevision,id);
@@ -168,7 +170,7 @@ export class CollectionStore {
   const event=appendCollectionEventInTx(this.db,lease.id,'meeting.minutes.completed',{snapshot,title:minutes.meeting?.topic??'待确认',completedAt:databaseNow(this.db),supersedes:snapshot.members.map(m=>({sourceType:'recording',id:m.recordingId}))});
   if(!lease.reuseRevision)this.db.prepare('UPDATE collection_revisions SET source_version=? WHERE collection_id=? AND revision=?').run(event.sourceVersion,lease.id,revision);
   const count=this.db.prepare('SELECT count(*) n FROM collection_members WHERE collection_id=?').get(lease.id).n;
-  this.db.prepare('UPDATE collection_jobs SET state=?,attempts=0,retry_at=0,last_error=NULL,lease_token=NULL,lease_until=NULL,input_hash=NULL WHERE collection_id=?').run(snapshot.members.length<count?'queued':'done',lease.id);
+  this.db.prepare('UPDATE collection_jobs SET state=?,attempts=0,retry_at=0,last_error=NULL,lease_token=NULL,lease_until=NULL,input_hash=NULL WHERE collection_id=?').run(plan.waitingForTranscript?'waiting':snapshot.members.length<count?'queued':'done',lease.id);
   this.db.prepare('DELETE FROM collection_diagnostics WHERE collection_id=?').run(lease.id);return true;
  })}
  retry(lease,code){if(!/^[a-z0-9_]{1,80}$/.test(code??''))code='processing_failed';return this.store.tx(()=>{if(!this.validLeaseInTx(lease))return false;this.db.prepare("UPDATE collection_jobs SET state=CASE WHEN attempts>=3 THEN 'failed' ELSE 'queued' END,retry_at=unixepoch()+MIN(60,5*attempts),last_error=?,lease_token=NULL,lease_until=NULL WHERE collection_id=?").run(code,lease.id);return true})}
