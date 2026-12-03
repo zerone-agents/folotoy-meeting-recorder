@@ -28,7 +28,7 @@ test('saving while continuing to type preserves the newer draft and saves it on 
  const stored=await (await context.fetch(new URL('/meeting-service/admin/collections/'+id,'https://local'),{headers:{Authorization:'Bearer admin-token'}})).json();a.equal(stored.minutesMarkdown,'先提交的正文\n保存过程中继续输入');a.equal(stored.editRevision,2);a.doesNotMatch(ids.status.textContent,/409/);
 });
 test('returning to the original text during a pending save survives refresh and can be saved again',async t=>{
- const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();const id=await add(s,'a',1796000000);
+ const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();const id=await add(s,'a',1796000000);await add(s,'b',1796000061);
  const {ids,context}=await ui(s);await ids.load.click();await ids.list.children[0].children[1].click();await descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent==='编辑纪要').click();
  const editor=descendants(ids.detail).find(x=>x.tag==='textarea'),original=editor.value,save=descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent==='保存修改');
  editor.value='本次提交正文';editor.listeners.input();
@@ -107,18 +107,19 @@ test('latest version identifies older human drafts and lets users compare and co
  const stored=await (await context.fetch(new URL('/meeting-service/admin/collections/'+id+'?revision=1','https://local'),{headers:{Authorization:'Bearer admin-token'}})).json();a.equal(stored.minutesMarkdown,'继续编辑旧版人工稿');
 });
 test('split preview shows grouping boundary and external impact; conflict refreshes instead of leaving a stuck apply',async t=>{
- const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();const id=await add(s,'a',1796000000);await add(s,'b',1796000061);const {ids,context,requests}=await ui(s);await ids.load.click();await ids.list.children[0].children[1].click();const split=descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent.includes('从此处拆分'));a.ok(split);await split.click();const dialog=context.document.body.children.at(-1);await descendants(dialog).find(x=>x.textContent==='预览影响').click();a.match(dialog.textContent,/调整前/);a.match(dialog.textContent,/调整后/);a.match(dialog.textContent,/分组 2/);a.match(dialog.textContent,/手动管理/);a.match(dialog.textContent,/已外发来源/);
+ const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();const id=await add(s,'a',1796000000);await add(s,'b',1796000061);const {ids,context,requests}=await ui(s);await ids.load.click();await ids.list.children[0].children[1].click();const split=descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent.includes('从此处拆分'));a.ok(split);await split.click();const dialog=context.document.body.children.at(-1);a.equal(descendants(dialog).find(x=>x.textContent==='预览影响'),undefined);a.match(dialog.textContent,/调整前/);a.match(dialog.textContent,/调整后/);a.match(dialog.textContent,/分组 2/);a.match(dialog.textContent,/手动管理/);a.match(dialog.textContent,/已外发来源/);
  const dissolve={type:'dissolve',collectionId:id},p=s.collections.previewMembership(dissolve);s.collections.applyMembership(dissolve,p.expectedEpochs);const before=requests.length;await descendants(dialog).find(x=>x.textContent==='确认应用').click();a.equal(dialog.closed,true);a.ok(requests.slice(before).some(x=>x.startsWith('/admin/collections?')));a.match(ids.status.textContent,/成员已变化/);
 });
 test('merge selection is hidden by default, opened from the header entry, and closed after a merge',async t=>{
  const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();await add(s,'a',1796000000);await add(s,'b',1796100000);
  const {ids,context}=await ui(s,{chrome:true});await ids.load.click();
  const entry=ids.top.children[0],toolbar=ids.sidebar.children[0],checks=()=>ids.list.children.map(li=>li.children[0]);
- a.equal(entry.textContent,'合并录音');a.equal(ids.top.children[1],ids['subscriptions-open']);a.equal(toolbar.hidden,true);a.equal(ids.list.children.length,2);a.ok(checks().every(x=>x.hidden));
+ a.equal(entry.textContent,'合并录音');a.equal(ids.top.children[1],ids['subscriptions-open']);a.equal(toolbar.hidden,true);a.equal(ids.list.children.length,2);a.ok(checks().every(x=>x.hidden));a.doesNotMatch(ids.list.textContent,/段|已汇总/);
+ await ids.list.children[0].children[1].click();a.doesNotMatch(ids.detail.textContent,/段|累计|解散合集|删除合集/);a.ok(descendants(ids.detail).some(x=>x.tag==='button'&&x.textContent==='下载录音'));a.ok(descendants(ids.detail).some(x=>x.tag==='button'&&x.textContent==='删除会议'));
  await entry.click();a.equal(toolbar.hidden,false);a.equal(entry['aria-pressed'],'true');a.ok(checks().every(x=>!x.hidden));
  for(const check of checks()){check.checked=true;check.listeners.change()}a.match(toolbar.textContent,/已选 2 条/);
  await descendants(toolbar).find(x=>x.textContent==='合并所选').click();const dialog=context.document.body.children.at(-1);
- await descendants(dialog).find(x=>x.textContent==='预览影响').click();await descendants(dialog).find(x=>x.textContent==='确认应用').click();
+ const apply=descendants(dialog).find(x=>x.textContent==='确认应用');a.equal(apply.disabled,false);await apply.click();
  a.equal(dialog.closed,true);a.equal(toolbar.hidden,true);a.equal(entry['aria-pressed'],'false');a.equal(ids.list.children.length,1);a.match(ids.list.textContent,/2 段/);a.ok(checks().every(x=>x.hidden&&!x.checked));
  await entry.click();a.equal(toolbar.hidden,false);await descendants(toolbar).find(x=>x.textContent==='取消').click();a.equal(toolbar.hidden,true);a.ok(checks().every(x=>x.hidden));
 });

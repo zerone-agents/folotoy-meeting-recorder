@@ -5,7 +5,7 @@ export function renderMinutesMarkdown(minutes,{captureReason,reviewed=false,incl
  if(!minutes||typeof minutes!=='object')throw new Error('invalid_minutes');
  const info=minutes.meeting&&typeof minutes.meeting==='object'?minutes.meeting:{},topic=clean(info.topic);
  const lines=[`# 会议纪要：${topic}`,'',`- **日期**：${clean(info.date)}`,`- **时长**：${clean(info.duration)}`,`- **形式**：${clean(info.format)}`,`- **参与方**：${clean(info.participants)}`,`- **主题**：${topic}`,'','---',''];
- if(Number.isSafeInteger(minutes.coverage?.coveredCount)&&minutes.coverage.coveredCount>0)lines.push(`> 累计纪要覆盖前 ${minutes.coverage.coveredCount} 段录音；段间暂停与上传空档不计入有效录音时长。`,'');
+ if(Number.isSafeInteger(minutes.coverage?.coveredCount)&&minutes.coverage.coveredCount>1)lines.push(`> 累计纪要覆盖前 ${minutes.coverage.coveredCount} 段录音；段间暂停与上传空档不计入有效录音时长。`,'');
  if(minutes.incomplete || ['limit','storage','interrupted'].includes(captureReason))lines.push('> 录音不完整，纪要仅覆盖已保存内容。','');
  if(includeReviewNotice&&!reviewed)lines.push('> 自动转录和纪要未经人工校对；引用定位正确不代表结论一定得到原文支持。','');
  let section=0;const groups=[];for(const entry of Array.isArray(minutes.discussion)?minutes.discussion:[]){const title=clean(entry?.heading);let group=groups.find(g=>g.title===title);if(!group){group={title,items:[]};groups.push(group)}group.items.push(clean(entry?.text))}
