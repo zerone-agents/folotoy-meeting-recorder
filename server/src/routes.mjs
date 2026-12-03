@@ -1,5 +1,7 @@
 import {mountCollectionPublicRoutes,mountCollectionAdminRoutes} from './collections/routes.mjs';
 import { Hono } from 'hono';
+import {recordingInterval} from './recording-time.mjs';
+import {parseFinalizeManifest} from './upload-manifest.mjs';
 import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 import { MAX_WHOLE_AUDIO_BYTES, StoreError } from './store.mjs';
 import { toOgg,validateAudioStructure } from './audio.mjs';
@@ -8,7 +10,7 @@ import { shareUi } from './share-ui.mjs';
 import {renderMinutesMarkdown,minutesForDownload} from './markdown-minutes.mjs';
 import {renderPreview} from './markdown-preview.mjs';
 import {SubscriptionStore,testWecom} from './subscriptions.mjs';
-const validateUploadedAudio=audio=>{try{validateAudioStructure(audio)}catch(e){if(['invalid_audio','unsupported_audio'].includes(e?.message))throw new StoreError(e.message);throw e}};
+const validateUploadedAudio=audio=>{try{return validateAudioStructure(audio)}catch(e){if(['invalid_audio','unsupported_audio'].includes(e?.message))throw new StoreError(e.message);throw e}};
 const secureEqual=(a,b)=>timingSafeEqual(createHash('sha256').update(a).digest(),createHash('sha256').update(b).digest());
 async function bounded(req,limit){
  const declared=Number(req.headers.get('content-length'));if(Number.isFinite(declared)&&declared>limit)throw new StoreError('limit');if(!req.body)throw new StoreError('invalid');
@@ -93,7 +95,7 @@ export function createMeetingRouter(store,{adminToken,adminId='local-admin',rete
  app.post('/admin/meetings/:id/shares',async c=>{admin(c);const b=await json(c.req.raw);if(!b||Array.isArray(b)||typeof b!=='object'||Object.keys(b).some(k=>!['days','includeTranscript','allowDownload'].includes(k))||!Object.hasOwn(b,'days')||!Object.hasOwn(b,'includeTranscript')||(Object.hasOwn(b,'allowDownload')&&typeof b.allowDownload!=='boolean'))throw new StoreError('invalid');return c.json(store.createShare(c.req.param('id'),b.includeTranscript,b.days,Math.floor(Date.now()/1000),b.allowDownload??false),201)});
  app.get('/admin/meetings/:id/audio',c=>{admin(c);const audio=toOgg(store.adminAudio(c.req.param('id')));c.header('Cache-Control','no-store');c.header('X-Content-Type-Options','nosniff');c.header('Content-Disposition',`attachment; filename="${c.req.param('id')}.ogg"`);return c.body(audio,200,{'Content-Type':'audio/ogg'});});
  app.get('/admin/meetings/:id/minutes.md',c=>{admin(c);const m=store.adminGet(c.req.param('id'));if(!m.minutes&&!m.edited_minutes){const collection=collectionLocation(m.id);if(collection)return c.json({error:'collection_minutes_only',message:'此段仅转录，请查看所属合集的累计纪要',collection},409);throw new StoreError('conflict')}c.header('Content-Disposition',`attachment; filename=\"meeting-${m.id}.md\"`);return c.body(minutesForDownload(m.edited_minutes??renderMinutesMarkdown(JSON.parse(m.minutes),{captureReason:m.reason,includeReviewNotice:false}),m.reviewed),200,{'Content-Type':'text/markdown; charset=utf-8'})});
- app.get('/admin/meetings/:id/result',c=>{admin(c);const m=store.adminResult(c.req.param('id'));c.header('Cache-Control','no-store');return c.json({collection:collectionLocation(m.id),minutesAvailability:m.minutes||m.edited_minutes?'available':collectionLocation(m.id)?'collection':'pending',id:m.id,state:m.state,reason:m.reason,reviewed:m.reviewed,reviewKey:m.reviewKey,audioIntegrity:m.audioIntegrity,captureStatus:m.reason===null?'unknown':m.reason==='user'?'ended_by_user':'truncated',recordingTime:{recordedAt:m.recorded_at,timeTrust:m.time_trust},processing:{attempts:m.attempts,retryAt:m.retry_at||null,failedStage:m.failed_stage,lastError:m.last_error,asrProgress:m.state==='asr_running'?getAsrProgress(m.id):null},transcript:m.transcript?JSON.parse(m.transcript):null,minutes:m.minutes?JSON.parse(m.minutes):null,minutesMarkdown:m.edited_minutes??(m.minutes?renderMinutesMarkdown(JSON.parse(m.minutes),{captureReason:m.reason,includeReviewNotice:false}):null),minutesHtml:(m.edited_minutes??(m.minutes?renderMinutesMarkdown(JSON.parse(m.minutes),{captureReason:m.reason,includeReviewNotice:false}):null))===null?null:renderPreview(m.edited_minutes??renderMinutesMarkdown(JSON.parse(m.minutes),{captureReason:m.reason,includeReviewNotice:false})),minutesRevision:m.minutes_revision,minutesSourceHash:m.minutes?createHash('sha256').update(m.minutes).digest('hex'):null,minutesEdited:m.edited_minutes!==null,minutesEditedStale:m.minutes_edited_stale,warning:m.reviewed?'当前纪要已人工复核。':'自动转录和纪要未经人工校对；引用匹配不能证明决定或行动项得到原文支持。'});});
+ app.get('/admin/meetings/:id/result',c=>{admin(c);const m=store.adminResult(c.req.param('id'));c.header('Cache-Control','no-store');return c.json({collection:collectionLocation(m.id),minutesAvailability:m.minutes||m.edited_minutes?'available':collectionLocation(m.id)?'collection':'pending',id:m.id,state:m.state,reason:m.reason,reviewed:m.reviewed,reviewKey:m.reviewKey,audioIntegrity:m.audioIntegrity,captureStatus:m.reason===null?'unknown':m.reason==='user'?'ended_by_user':'truncated',recordingTime:{recordedAt:m.recorded_at,endedAt:m.ended_at,timeTrust:m.time_trust,interval:recordingInterval(m),durationSeconds:m.duration_ms===null?null:m.duration_ms/1000},processing:{attempts:m.attempts,retryAt:m.retry_at||null,failedStage:m.failed_stage,lastError:m.last_error,asrProgress:m.state==='asr_running'?getAsrProgress(m.id):null},transcript:m.transcript?JSON.parse(m.transcript):null,minutes:m.minutes?JSON.parse(m.minutes):null,minutesMarkdown:m.edited_minutes??(m.minutes?renderMinutesMarkdown(JSON.parse(m.minutes),{captureReason:m.reason,includeReviewNotice:false}):null),minutesHtml:(m.edited_minutes??(m.minutes?renderMinutesMarkdown(JSON.parse(m.minutes),{captureReason:m.reason,includeReviewNotice:false}):null))===null?null:renderPreview(m.edited_minutes??renderMinutesMarkdown(JSON.parse(m.minutes),{captureReason:m.reason,includeReviewNotice:false})),minutesRevision:m.minutes_revision,minutesSourceHash:m.minutes?createHash('sha256').update(m.minutes).digest('hex'):null,minutesEdited:m.edited_minutes!==null,minutesEditedStale:m.minutes_edited_stale,warning:m.reviewed?'当前纪要已人工复核。':'自动转录和纪要未经人工校对；引用匹配不能证明决定或行动项得到原文支持。'});});
  app.post('/admin/meetings/:id/review',async c=>{admin(c);const b=await json(c.req.raw);if(!b||Array.isArray(b)||Object.keys(b).join(',')!=='reviewKey')throw new StoreError('invalid');return c.json(store.markReviewed(c.req.param('id'),b.reviewKey))});
  app.put('/admin/meetings/:id/minutes',async c=>{admin(c);const body=await json(c.req.raw,1001000);if(!body||Object.keys(body).some(k=>!['markdown','revision','sourceHash'].includes(k)))throw new StoreError('invalid');return c.json({...store.adminSaveMinutes(c.req.param('id'),body.markdown,body.revision,body.sourceHash),html:renderPreview(body.markdown)});});
  app.get('/admin/meetings/:id/minutes-failure',c=>{admin(c);c.header('Cache-Control','no-store');return c.json({failure:store.adminMinutesFailure(c.req.param('id'))});});
@@ -112,14 +114,16 @@ export function createMeetingRouter(store,{adminToken,adminId='local-admin',rete
  app.get('/meetings/:id/chunks-window/:first',c=>{const first=c.req.param('first');if(!/^(0|[1-9][0-9]*)$/.test(first))throw new StoreError('invalid');return c.json(store.chunkWindow(device(c),c.req.param('id'),Number(first),c.get('principal').token))});
  app.get('/meetings/:id',c=>c.json(store.list(device(c),c.req.param('id'),c.get('principal').token,validateUploadedAudio)));
  app.put('/meetings/:id/chunks/:seq',async c=>{const seq=c.req.param('seq');if(!/^(0|[1-9][0-9]*)$/.test(seq))throw new StoreError('invalid');const bytes=await bounded(c.req.raw,262144);const created=store.put(device(c),c.req.param('id'),Number(seq),bytes,c.req.header('x-content-sha256')??'',c.get('principal').token);return c.json({created:created===true,repaired:created==='repaired'},created===true?201:200)});
- app.put('/meetings/:id/audio', async c => {
-  c.header('X-Meeting-Upload-Mode', 'whole-v1');
+ const wholeAudio=version=>async c => {
+  c.header('X-Meeting-Upload-Mode', 'whole-v'+version);
   const length = c.req.header('content-length') ?? '';
   const bytes = Number(length);
   const recorded = c.req.header('x-meeting-recorded-at');
+  const ended = version===2 ? c.req.header('x-meeting-ended-at') : undefined;
   if (!/^[1-9][0-9]*$/.test(length) || !Number.isSafeInteger(bytes) ||
       c.req.header('content-type')?.toLowerCase() !== 'application/octet-stream' ||
-      (recorded !== undefined && !/^(0|[1-9][0-9]*)$/.test(recorded))) throw new StoreError('invalid');
+      (recorded !== undefined && !/^(0|[1-9][0-9]*)$/.test(recorded)) ||
+      (ended !== undefined && !/^(0|[1-9][0-9]*)$/.test(ended))) throw new StoreError('invalid');
   if (bytes > MAX_WHOLE_AUDIO_BYTES) throw new StoreError('limit');
   const data = await bounded(c.req.raw, bytes);
   if (data.length !== bytes) throw new StoreError('invalid');
@@ -127,10 +131,17 @@ export function createMeetingRouter(store,{adminToken,adminId='local-admin',rete
    digest: c.req.header('x-content-sha256'),
    reason: c.req.header('x-meeting-end-reason'),
    timeTrust: c.req.header('x-meeting-time-trust'),
-   recordedAt: recorded === undefined ? null : Number(recorded)
+   recordedAt: recorded === undefined ? null : Number(recorded),
+   endedAt: ended === undefined ? null : Number(ended)
   }, c.get('principal').token, validateUploadedAudio));
- });
+ };
+ app.put('/meetings/:id/audio',wholeAudio(1));
+ app.put('/meetings/:id/audio/v2',wholeAudio(2));
  app.post('/meetings/:id/finalize',async c=>{const body=await json(c.req.raw);return c.json(store.finalize(device(c),c.req.param('id'),body,c.get('principal').token,validateUploadedAudio))});
+ app.post('/meetings/:id/finalize/v2',async c=>{
+  let body;try{body=parseFinalizeManifest((await bounded(c.req.raw,8192)).toString('utf8'))}catch(e){if(e instanceof SyntaxError)throw new StoreError('invalid');throw e}
+  return c.json(store.finalize(device(c),c.req.param('id'),body,c.get('principal').token,validateUploadedAudio));
+ });
  app.post('/meetings/:id/cancel',c=>c.json(store.cancel(device(c),c.req.param('id'),c.get('principal').token,validateUploadedAudio)));
  return app;
 }

@@ -42,7 +42,7 @@ test('actual HTTPS process enforces authentication and recovers upload and confi
   const afterRestart=JSON.parse((await call(port,'/meeting-service/admin/time-signer',{authorization:`Bearer ${admin}`},ca)).body);assert.deepEqual(afterRestart,publicInfo);
   assert.equal((await call(port,'/meeting-service/time-proof/'+'02'.repeat(32),{},ca)).status,200);
   const manifest={count:1,bytes:audio.length,digest,reason:'user'};const status=await dropBody(port,path+'/finalize',{...device,'content-type':'application/json'},ca,JSON.stringify(manifest));assert.equal(status,200);
-  await crash();await start();const recovered=JSON.parse((await call(port,path,device,ca)).body);assert.equal(recovered.committed,true);assert.deepEqual(recovered.manifest,{...manifest,recordedAt:null,timeTrust:'uncalibrated'});const retry=await call(port,path+'/finalize',{...device,'content-type':'application/json'},ca,'POST',JSON.stringify(manifest));assert.equal(retry.status,200);assert.deepEqual(JSON.parse(retry.body).manifest,recovered.manifest);await stop();
+  await crash();await start();const recovered=JSON.parse((await call(port,path,device,ca)).body);assert.equal(recovered.committed,true);assert.deepEqual(recovered.manifest,{...manifest,recordedAt:null,timeTrust:'uncalibrated',endedAt:null});const retry=await call(port,path+'/finalize',{...device,'content-type':'application/json'},ca,'POST',JSON.stringify(manifest));assert.equal(retry.status,200);assert.deepEqual(JSON.parse(retry.body).manifest,recovered.manifest);await stop();
  }finally{if(proc){proc.kill('SIGKILL');await once(proc,'exit').catch(()=>{})}rmSync(dir,{recursive:true,force:true})}
 });
 test('HTTP mode starts without certificates and retains authentication', {timeout:15000},async()=>{
