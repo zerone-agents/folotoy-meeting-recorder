@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import {migrateCollections,backfillCollectionsInTx} from './collections/schema.mjs';
 import {validateAudioStructure} from './audio.mjs';
+import {normalizeRecordingTime,recordingTimeFitsDuration} from './recording-time.mjs';
 import {CollectionStore} from './collections/store.mjs';
 import {lifecycleTransaction,inLifecycleTransaction,withLiveInputs,checkLiveInputsInTx,invalidateRecordingsInTx,startRetentionInTx,migrateRetentionInTx,expireRecordings,databaseNow} from './recording-lifecycle.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -12,7 +13,7 @@ import {initializeSubscriptions,queueSubscriptionDeliveries} from './subscriptio
 
 const hash = (data) => createHash('sha256').update(data).digest('hex');
 const view = data => Buffer.from(data.buffer,data.byteOffset,data.byteLength);
-const receipt = m => ({count:m.chunks,bytes:m.bytes,digest:m.digest,reason:m.reason,recordedAt:m.recorded_at,timeTrust:m.time_trust});
+const receipt = m => ({count:m.chunks,bytes:m.bytes,digest:m.digest,reason:m.reason,recordedAt:m.recorded_at,timeTrust:m.time_trust,endedAt:m.ended_at??null});
 const MAX_NEW_CHUNKS=8192,MAX_PENDING_MEETINGS=64;
 export const MAX_WHOLE_AUDIO_BYTES = 5 * 1024 * 1024;
 const DEVICE_CHUNK_BYTES = 4096;
@@ -48,12 +49,13 @@ export class MeetingStore {
     if(!columns.has('retry_at'))this.db.exec('ALTER TABLE meetings ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0');
     if(!columns.has('completed_at'))this.db.exec('ALTER TABLE meetings ADD COLUMN completed_at INTEGER');
     if(!columns.has('recorded_at'))this.db.exec('ALTER TABLE meetings ADD COLUMN recorded_at INTEGER');
+    if(!columns.has('ended_at'))this.db.exec('ALTER TABLE meetings ADD COLUMN ended_at INTEGER');
     if(!columns.has('time_trust'))this.db.exec("ALTER TABLE meetings ADD COLUMN time_trust TEXT NOT NULL DEFAULT 'uncalibrated'");
     if(!columns.has('chunk_limit'))this.db.exec('ALTER TABLE meetings ADD COLUMN chunk_limit INTEGER NOT NULL DEFAULT 100000');
     if(!this.db.prepare('PRAGMA table_info(revocation_events)').all().some(c=>c.name==='actor_id'))this.db.exec('ALTER TABLE revocation_events ADD COLUMN actor_id TEXT');
     this.db.exec('INSERT OR IGNORE INTO device_credentials(token_hash,device_id) SELECT token_hash,id FROM devices');
     // Upgrade older tombstones to retain only identifiers and fencing state.
-    this.db.exec("UPDATE meetings SET reason=NULL,chunks=NULL,bytes=NULL,digest=NULL,recorded_at=NULL,time_trust='uncalibrated',completed_at=NULL,transcript=NULL,minutes=NULL,attempts=0,last_error=NULL,failed_stage=NULL,retry_at=0 WHERE state='deleted' AND (reason IS NOT NULL OR chunks IS NOT NULL OR bytes IS NOT NULL OR digest IS NOT NULL OR recorded_at IS NOT NULL OR time_trust!='uncalibrated' OR completed_at IS NOT NULL OR transcript IS NOT NULL OR minutes IS NOT NULL OR attempts!=0 OR last_error IS NOT NULL OR failed_stage IS NOT NULL OR retry_at!=0)");
+    this.db.exec("UPDATE meetings SET reason=NULL,chunks=NULL,bytes=NULL,digest=NULL,recorded_at=NULL,ended_at=NULL,time_trust='uncalibrated',completed_at=NULL,transcript=NULL,minutes=NULL,attempts=0,last_error=NULL,failed_stage=NULL,retry_at=0 WHERE state='deleted' AND (reason IS NOT NULL OR chunks IS NOT NULL OR bytes IS NOT NULL OR digest IS NOT NULL OR recorded_at IS NOT NULL OR ended_at IS NOT NULL OR time_trust!='uncalibrated' OR completed_at IS NOT NULL OR transcript IS NOT NULL OR minutes IS NOT NULL OR attempts!=0 OR last_error IS NOT NULL OR failed_stage IS NOT NULL OR retry_at!=0)");
     this.tx(()=>{
       const table=this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meeting_shares'").get();
       const marker=this.db.prepare("SELECT value FROM service_metadata WHERE key='share_schema'").get();
@@ -138,14 +140,14 @@ export class MeetingStore {
   close() { this.db.close(); }
   expireCompleted(retentionSeconds,limit=20) { const result=expireRecordings(this.db,retentionSeconds,{limit});for(const id of result.invalidated)try{this.finishDelete(id)}catch{}if(result.failed.length)fail('retention_cleanup_failed');return result.invalidated.length; }
 
-  finishDeleteInTransaction(id) { this.db.prepare('DELETE FROM meeting_reviews WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM minutes_edits WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM meeting_shares WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM subscription_deliveries WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM chunks WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM transcript_versions WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM minutes_versions WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM minutes_batches WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM processing_attempts WHERE meeting_id=?').run(id);const remains=this.db.prepare('SELECT 1 FROM meeting_shares WHERE meeting_id=? UNION ALL SELECT 1 FROM subscription_deliveries WHERE meeting_id=? UNION ALL SELECT 1 FROM chunks WHERE meeting_id=? UNION ALL SELECT 1 FROM transcript_versions WHERE meeting_id=? UNION ALL SELECT 1 FROM minutes_versions WHERE meeting_id=? UNION ALL SELECT 1 FROM minutes_batches WHERE meeting_id=? UNION ALL SELECT 1 FROM processing_attempts WHERE meeting_id=? LIMIT 1').get(id,id,id,id,id,id,id);if(this.db.prepare('SELECT 1 FROM meeting_reviews WHERE meeting_id=? UNION ALL SELECT 1 FROM minutes_edits WHERE meeting_id=?').get(id,id))fail('deletion_incomplete');if(remains)fail('deletion_incomplete');const changed=this.db.prepare("UPDATE meetings SET state='deleted',duration_ms=NULL,grouping_pending=0,reason=NULL,chunks=NULL,bytes=NULL,digest=NULL,recorded_at=NULL,time_trust='uncalibrated',completed_at=NULL,transcript=NULL,minutes=NULL,attempts=0,last_error=NULL,failed_stage=NULL,retry_at=0 WHERE id=? AND state='deleting'").run(id);if(changed.changes!==1||!tombstoneMetadataClean(this.db,id,'deleted'))fail('deletion_incomplete'); }
+  finishDeleteInTransaction(id) { this.db.prepare('DELETE FROM meeting_reviews WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM minutes_edits WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM meeting_shares WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM subscription_deliveries WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM chunks WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM transcript_versions WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM minutes_versions WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM minutes_batches WHERE meeting_id=?').run(id);this.db.prepare('DELETE FROM processing_attempts WHERE meeting_id=?').run(id);const remains=this.db.prepare('SELECT 1 FROM meeting_shares WHERE meeting_id=? UNION ALL SELECT 1 FROM subscription_deliveries WHERE meeting_id=? UNION ALL SELECT 1 FROM chunks WHERE meeting_id=? UNION ALL SELECT 1 FROM transcript_versions WHERE meeting_id=? UNION ALL SELECT 1 FROM minutes_versions WHERE meeting_id=? UNION ALL SELECT 1 FROM minutes_batches WHERE meeting_id=? UNION ALL SELECT 1 FROM processing_attempts WHERE meeting_id=? LIMIT 1').get(id,id,id,id,id,id,id);if(this.db.prepare('SELECT 1 FROM meeting_reviews WHERE meeting_id=? UNION ALL SELECT 1 FROM minutes_edits WHERE meeting_id=?').get(id,id))fail('deletion_incomplete');if(remains)fail('deletion_incomplete');const changed=this.db.prepare("UPDATE meetings SET state='deleted',duration_ms=NULL,grouping_pending=0,reason=NULL,chunks=NULL,bytes=NULL,digest=NULL,recorded_at=NULL,ended_at=NULL,time_trust='uncalibrated',completed_at=NULL,transcript=NULL,minutes=NULL,attempts=0,last_error=NULL,failed_stage=NULL,retry_at=0 WHERE id=? AND state='deleting'").run(id);if(changed.changes!==1||!tombstoneMetadataClean(this.db,id,'deleted'))fail('deletion_incomplete'); }
   recoverDeletes(limit=20) { if(!Number.isSafeInteger(limit)||limit<1||limit>1000)fail('invalid');
     let rows=this.db.prepare("SELECT rowid AS cursor,id FROM meetings WHERE state='deleting' AND rowid>? ORDER BY rowid LIMIT ?").all(this.deleteCursor,limit);
     if(!rows.length&&this.deleteCursor){this.deleteCursor=0;rows=this.db.prepare("SELECT rowid AS cursor,id FROM meetings WHERE state='deleting' ORDER BY rowid LIMIT ?").all(limit)}
     let failed=0;for(const row of rows){this.deleteCursor=row.cursor;try{this.finishDelete(row.id)}catch{failed++}}return {attempted:rows.length,failed};
   }
   ready() { return this.db.prepare("SELECT id,state FROM meetings WHERE (state IN ('queued','minutes_queued') AND retry_at<=CAST(strftime('%s','now') AS INTEGER)) OR (state IN ('asr_running','minutes_running') AND lease_until<=CAST(strftime('%s','now') AS INTEGER)) ORDER BY rowid LIMIT 20").all(); }
-  job(lease) { if(!inLifecycleTransaction(this.db))return this.tx(()=>this.job(lease));const m=this.db.prepare("SELECT id,owner,state,reason,transcript,recorded_at,time_trust,processing_mode FROM meetings WHERE id=? AND state=? AND generation=? AND lease_token=? AND lease_until>CAST(strftime('%s','now') AS INTEGER)").get(lease.id,lease.stage,lease.generation,lease.token); if(!m) fail('stale_lease');checkLiveInputsInTx(this.db,[lease.id]); return m; }
+  job(lease) { if(!inLifecycleTransaction(this.db))return this.tx(()=>this.job(lease));const m=this.db.prepare("SELECT id,owner,state,reason,transcript,recorded_at,ended_at,time_trust,processing_mode FROM meetings WHERE id=? AND state=? AND generation=? AND lease_token=? AND lease_until>CAST(strftime('%s','now') AS INTEGER)").get(lease.id,lease.stage,lease.generation,lease.token); if(!m) fail('stale_lease');checkLiveInputsInTx(this.db,[lease.id]); return m; }
   closeAttempt(lease,outcome,error=null) { this.db.prepare("UPDATE processing_attempts SET ended_at=CAST(strftime('%s','now') AS INTEGER),outcome=?,error=? WHERE meeting_id=? AND generation=? AND ended_at IS NULL").run(outcome,error,lease.id,lease.generation); }
   release(lease) { const stage=lease.stage==='asr_running'?'queued':lease.stage==='minutes_running'?'minutes_queued':null;if(!stage)fail('invalid');return this.tx(()=>{const changed=this.db.prepare("UPDATE meetings SET state=?,attempts=MAX(0,attempts-1),retry_at=0,lease_token=NULL,lease_until=NULL WHERE id=? AND state=? AND generation=? AND lease_token=? AND lease_until>CAST(strftime('%s','now') AS INTEGER)").run(stage,lease.id,lease.stage,lease.generation,lease.token).changes===1;if(changed)this.closeAttempt(lease,'released');return changed;}); }
   retry(lease, code, maxAttempts=3) { if(!/^[a-z0-9_]{1,80}$/.test(code)) code='processing_failed'; const stage=lease.stage==='asr_running'?'queued':'minutes_queued';return this.tx(()=>{const changed=this.db.prepare("UPDATE meetings SET state=CASE WHEN attempts>=? THEN 'failed' ELSE ? END,failed_stage=CASE WHEN attempts>=? THEN ? ELSE NULL END,retry_at=CAST(strftime('%s','now') AS INTEGER)+MIN(60,5*attempts),last_error=?,lease_token=NULL,lease_until=NULL WHERE id=? AND state=? AND generation=? AND lease_token=? AND lease_until>CAST(strftime('%s','now') AS INTEGER)").run(maxAttempts,stage,maxAttempts,stage,code,lease.id,lease.stage,lease.generation,lease.token).changes===1;if(changed)this.closeAttempt(lease,'failed',code);return changed;}); }
@@ -182,17 +184,46 @@ export class MeetingStore {
   }); }
   chunkWindow(owner,id,first,token) { if(!Number.isSafeInteger(first)||first<0||first>8191||first%16!==0)fail('invalid');return this.tx(()=>{this.authorize(owner,token);const m=this.owned(owner,id);if(m.state==='cancelled')fail('conflict');const chunks=this.db.prepare('SELECT seq,digest,data FROM chunks WHERE meeting_id=? AND seq>=? AND seq<? ORDER BY seq').all(id,first,first+16).map(row=>({seq:row.seq,digest:row.digest,size:row.data.length,valid:hash(row.data)===row.digest}));return {id:m.id,first,chunks};}); }
   list(owner,id,token,validateAudio) { return this.tx(()=>{this.authorize(owner,token);const m=this.owned(owner,id);if(m.chunks!==null){const audio=this.checkedAudio(id,m);if(validateAudio)validateAudio(audio);}const chunks=this.db.prepare('SELECT seq,digest,data FROM chunks WHERE meeting_id=? ORDER BY seq').all(id).map(row=>({seq:row.seq,digest:row.digest,size:row.data.length,valid:hash(row.data)===row.digest}));return {id:m.id,state:m.state,committed:m.chunks!==null,manifest:m.chunks!==null?receipt(m):null,chunks};}); }
-  finalize(owner,id,manifest,token,validateAudio) { const {count,bytes,digest,reason,recordedAt=null,timeTrust='uncalibrated'}=manifest??{}; if(!['trusted','unverified','uncalibrated'].includes(timeTrust)||(recordedAt!==null&&(!Number.isSafeInteger(recordedAt)||recordedAt<946684800||recordedAt>4102444800))||(timeTrust==='trusted'&&recordedAt===null))fail('invalid');if(!Number.isSafeInteger(count)||count<1||count>100000||!Number.isSafeInteger(bytes)||bytes<1||bytes>20000000||!/^[a-f0-9]{64}$/.test(digest??'')||!['user','limit','storage','interrupted'].includes(reason)) fail('invalid'); return this.tx(()=>{this.authorize(owner,token);const m=this.owned(owner,id); if(m.state!=='uploading') { if(m.chunks===count && m.bytes===bytes && m.digest===digest && m.reason===reason && m.recorded_at===recordedAt && m.time_trust===timeTrust){const audio=this.checkedAudio(id,m);if(validateAudio)validateAudio(audio);return {id:m.id,state:m.state,committed:true,manifest:receipt(m)};} fail('conflict'); } const rows=this.db.prepare('SELECT seq,data,digest FROM chunks WHERE meeting_id=? ORDER BY seq').all(id); if(rows.length!==count || rows.some((x,i)=>x.seq!==i)) fail('missing_chunks'); const h=createHash('sha256'); let n=0; for(const row of rows){if(hash(row.data)!==row.digest)fail('integrity');h.update(row.data);n+=row.data.length;} if(n!==bytes||h.digest('hex')!==digest) fail('integrity');if(validateAudio)validateAudio(Buffer.concat(rows.map(row=>view(row.data))));this.db.prepare("UPDATE meetings SET state='queued',reason=?,chunks=?,bytes=?,digest=?,recorded_at=?,time_trust=? WHERE id=?").run(reason,count,bytes,digest,recordedAt,timeTrust,id);this.collections.acceptInTx(id); return {id:m.id,state:'queued',committed:true,manifest:{count,bytes,digest,reason,recordedAt,timeTrust}}; }); }
+  validateAudioTime(audio,time,validateAudio){
+    let info=validateAudio?.(audio);
+    if(time.endedAt!==null){
+      if(!Number.isFinite(info?.durationSeconds)){
+        try{info=validateAudioStructure(audio)}catch(e){if(['invalid_audio','unsupported_audio'].includes(e?.message))fail(e.message);throw e}
+      }
+      if(!recordingTimeFitsDuration(time,info.durationSeconds))fail('invalid');
+    }
+  }
+  finalize(owner,id,manifest,token,validateAudio){
+    const {count,bytes,digest,reason}=manifest??{},time=normalizeRecordingTime(manifest);
+    if(!time||!Number.isSafeInteger(count)||count<1||count>100000||!Number.isSafeInteger(bytes)||bytes<1||bytes>20000000||!/^[a-f0-9]{64}$/.test(digest??'')||!['user','limit','storage','interrupted'].includes(reason))fail('invalid');
+    const {recordedAt,timeTrust,endedAt}=time;
+    return this.tx(()=>{
+      this.authorize(owner,token);const m=this.owned(owner,id);
+      if(m.state!=='uploading'){
+        if(m.chunks!==count||m.bytes!==bytes||m.digest!==digest||m.reason!==reason||m.recorded_at!==recordedAt||m.time_trust!==timeTrust||m.ended_at!==endedAt)fail('conflict');
+        this.validateAudioTime(this.checkedAudio(id,m),time,validateAudio);
+        return {id:m.id,state:m.state,committed:true,manifest:receipt(m)};
+      }
+      const rows=this.db.prepare('SELECT seq,data,digest FROM chunks WHERE meeting_id=? ORDER BY seq').all(id);
+      if(rows.length!==count||rows.some((x,i)=>x.seq!==i))fail('missing_chunks');
+      const h=createHash('sha256');let n=0;
+      for(const row of rows){if(hash(row.data)!==row.digest)fail('integrity');h.update(row.data);n+=row.data.length}
+      if(n!==bytes||h.digest('hex')!==digest)fail('integrity');
+      this.validateAudioTime(Buffer.concat(rows.map(row=>view(row.data))),time,validateAudio);
+      this.db.prepare("UPDATE meetings SET state='queued',reason=?,chunks=?,bytes=?,digest=?,recorded_at=?,time_trust=?,ended_at=? WHERE id=?").run(reason,count,bytes,digest,recordedAt,timeTrust,endedAt,id);
+      this.collections.acceptInTx(id);
+      return {id:m.id,state:'queued',committed:true,manifest:{count,bytes,digest,reason,recordedAt,timeTrust,endedAt}};
+    });
+  }
   putAudio(owner, id, data, manifest, token, validateAudio) {
-    const {digest, reason, recordedAt, timeTrust} = manifest;
+    const {digest, reason} = manifest??{}, time=normalizeRecordingTime(manifest);
+    if(!time)fail('invalid');
+    const {recordedAt,timeTrust,endedAt}=time;
     if (!validId(owner) || !validId(id) || !Buffer.isBuffer(data) ||
         data.length < 1 || data.length > MAX_WHOLE_AUDIO_BYTES ||
         !/^[a-f0-9]{64}$/.test(digest ?? '') || hash(data) !== digest ||
-        !['user', 'limit', 'storage', 'interrupted'].includes(reason) ||
-        !['trusted', 'unverified', 'uncalibrated'].includes(timeTrust) ||
-        (recordedAt !== null && (!Number.isSafeInteger(recordedAt) || recordedAt < 946684800 || recordedAt > 4102444800)) ||
-        (timeTrust === 'trusted' && recordedAt === null)) fail('invalid');
-    if (validateAudio) validateAudio(data);
+        !['user', 'limit', 'storage', 'interrupted'].includes(reason)) fail('invalid');
+    this.validateAudioTime(data,time,validateAudio);
 
     // Keep the same chunk geometry used by older devices and stored receipts.
     const count = Math.ceil(data.length / DEVICE_CHUNK_BYTES);
@@ -208,7 +239,7 @@ export class MeetingStore {
       const meeting = this.owned(owner, id);
       const committed = meeting.state !== 'uploading';
       if (committed && (meeting.chunks !== count || meeting.bytes !== data.length || meeting.digest !== digest ||
-          meeting.reason !== reason || meeting.recorded_at !== recordedAt || meeting.time_trust !== timeTrust)) fail('conflict');
+          meeting.reason !== reason || meeting.recorded_at !== recordedAt || meeting.time_trust !== timeTrust || meeting.ended_at !== endedAt)) fail('conflict');
       if (!committed && count > meeting.chunk_limit) fail('limit');
       const existing = new Set();
       const rows = this.db.prepare('SELECT seq,digest,data FROM chunks WHERE meeting_id=?').all(id);
@@ -245,8 +276,8 @@ export class MeetingStore {
         const part = chunk(seq);
         insert.run(id, seq, hash(part), part);
       }
-      this.db.prepare("UPDATE meetings SET state='queued',reason=?,chunks=?,bytes=?,digest=?,recorded_at=?,time_trust=? WHERE id=?")
-        .run(reason, count, data.length, digest, recordedAt, timeTrust, id);
+      this.db.prepare("UPDATE meetings SET state='queued',reason=?,chunks=?,bytes=?,digest=?,recorded_at=?,time_trust=?,ended_at=? WHERE id=?")
+        .run(reason, count, data.length, digest, recordedAt, timeTrust, endedAt, id);
       this.collections.acceptInTx(id);
       const saved = this.owned(owner, id);
       const audio = this.checkedAudio(id, saved);
@@ -327,10 +358,10 @@ export class MeetingStore {
     const filter=`state NOT IN ('deleted','deleting') AND (retention_started_at IS NULL OR ${this.retentionSeconds===null?'1=1':`retention_started_at+${this.retentionSeconds}>unixepoch()`}) AND (?='all' OR (?='completed' AND state='completed') OR (?='failed' AND state='failed') OR (?='processing' AND state NOT IN ('completed','failed'))) AND (?='' OR instr(lower(id),lower(?))>0 OR instr(lower(${title}),lower(?))>0 OR instr(${time},?)>0 OR instr(${sidebarTime},?)>0 OR instr(${status},?)>0)`;
     const args=[state,state,state,state,search,search,search,search,search,search];
     if(this.retentionSeconds!==null)expireRecordings(this.db,this.retentionSeconds,{limit:20});
-    return this.tx(()=>{const total=this.db.prepare(`SELECT count(*) AS n FROM meetings WHERE ${filter}`).get(...args).n,totalPages=Math.ceil(total/pageSize),actualPage=Math.min(page,Math.max(1,totalPages));const rows=this.db.prepare(`SELECT id,owner,state,reason,bytes,recorded_at,time_trust,completed_at,last_error,${title} AS title FROM meetings WHERE ${filter} ORDER BY rowid DESC LIMIT ? OFFSET ?`).all(...args,pageSize,(actualPage-1)*pageSize);checkLiveInputsInTx(this.db,rows.map(r=>r.id));return {meetings:rows.map(row=>({...row,reviewed:row.state==='completed'&&Boolean(this.db.prepare('SELECT 1 FROM meeting_reviews WHERE meeting_id=?').get(row.id))&&this.adminGet(row.id).reviewed,title:row.title&&row.title!=='待确认'?row.title.slice(0,120):null})),page:actualPage,pageSize,total,totalPages}});
+    return this.tx(()=>{const total=this.db.prepare(`SELECT count(*) AS n FROM meetings WHERE ${filter}`).get(...args).n,totalPages=Math.ceil(total/pageSize),actualPage=Math.min(page,Math.max(1,totalPages));const rows=this.db.prepare(`SELECT id,owner,state,reason,bytes,recorded_at,ended_at,time_trust,completed_at,last_error,${title} AS title FROM meetings WHERE ${filter} ORDER BY rowid DESC LIMIT ? OFFSET ?`).all(...args,pageSize,(actualPage-1)*pageSize);checkLiveInputsInTx(this.db,rows.map(r=>r.id));return {meetings:rows.map(row=>({...row,reviewed:row.state==='completed'&&Boolean(this.db.prepare('SELECT 1 FROM meeting_reviews WHERE meeting_id=?').get(row.id))&&this.adminGet(row.id).reviewed,title:row.title&&row.title!=='待确认'?row.title.slice(0,120):null})),page:actualPage,pageSize,total,totalPages}});
   }
   adminList(before=null,limit=100) { if(this.retentionSeconds!==null)expireRecordings(this.db,this.retentionSeconds,{limit:20}); if(before!==null&&(!Number.isSafeInteger(before)||before<1)||!Number.isSafeInteger(limit)||limit<1||limit>100)fail('invalid');
-    return this.tx(()=>{const rows=this.db.prepare("SELECT rowid AS cursor,id,owner,state,reason,bytes,recorded_at,time_trust,completed_at,last_error FROM meetings WHERE state NOT IN ('deleted','deleting') AND (? IS NULL OR retention_started_at IS NULL OR retention_started_at+?>unixepoch()) AND (? IS NULL OR rowid<?) ORDER BY rowid DESC LIMIT ?").all(this.retentionSeconds,this.retentionSeconds,before,before,limit+1);checkLiveInputsInTx(this.db,rows.map(r=>r.id));
+    return this.tx(()=>{const rows=this.db.prepare("SELECT rowid AS cursor,id,owner,state,reason,bytes,recorded_at,ended_at,time_trust,completed_at,last_error FROM meetings WHERE state NOT IN ('deleted','deleting') AND (? IS NULL OR retention_started_at IS NULL OR retention_started_at+?>unixepoch()) AND (? IS NULL OR rowid<?) ORDER BY rowid DESC LIMIT ?").all(this.retentionSeconds,this.retentionSeconds,before,before,limit+1);checkLiveInputsInTx(this.db,rows.map(r=>r.id));
     const hasMore=rows.length>limit;const page=rows.slice(0,limit);return {meetings:page.map(({cursor,...item})=>({...item,reviewed:item.state==='completed'&&Boolean(this.db.prepare('SELECT 1 FROM meeting_reviews WHERE meeting_id=?').get(item.id))&&this.adminGet(item.id).reviewed})),nextCursor:hasMore?page[page.length-1].cursor:null};});
   }
   adminPendingDeletions(before=null,limit=100) { if(before!==null&&(!Number.isSafeInteger(before)||before<1)||!Number.isSafeInteger(limit)||limit<1||limit>100)fail('invalid');
@@ -339,7 +370,7 @@ export class MeetingStore {
   }
   adminSaveMinutes(id,markdown,revision,sourceHash) { if(typeof markdown!=='string'||!markdown.trim()||Buffer.byteLength(markdown)>1000000||!Number.isSafeInteger(revision)||revision<0||!/^[a-f0-9]{64}$/.test(sourceHash??''))fail('invalid');return this.live([id],()=>{const m=this.adminGet(id);if(m.state!=='completed'||!m.minutes||hash(Buffer.from(m.minutes))!==sourceHash)fail('conflict');const current=this.db.prepare('SELECT revision FROM minutes_edits WHERE meeting_id=?').get(id)?.revision??0;if(current!==revision)fail('conflict');const next=revision+1;let version=null;try{version=JSON.parse(m.transcript)?.versionId??null}catch{}this.db.prepare('INSERT INTO minutes_edits(meeting_id,markdown,revision,source_hash,source_version) VALUES(?,?,?,?,?) ON CONFLICT(meeting_id) DO UPDATE SET markdown=excluded.markdown,revision=excluded.revision,source_hash=excluded.source_hash,source_version=excluded.source_version').run(id,markdown,next,sourceHash,version);return {revision:next};}); }
   adminResult(id) { return this.live([id],()=>{const m=this.adminGet(id);let audioIntegrity='not_committed';if(m.chunks!==null){try{this.checkedAudio(id,m);audioIntegrity='verified'}catch(e){if(!(e instanceof StoreError)||e.code!=='integrity')throw e;audioIntegrity='failed'}}return {...m,audioIntegrity};}); }
-  adminGet(id) { if(!inLifecycleTransaction(this.db))return this.live([id],()=>this.adminGet(id));checkLiveInputsInTx(this.db,[id]); const m=this.db.prepare("SELECT id,owner,state,reason,chunks,bytes,digest,recorded_at,time_trust,transcript,minutes,completed_at,retention_started_at,retention_basis,attempts,retry_at,failed_stage,last_error FROM meetings WHERE id=? AND state NOT IN ('deleted','deleting')").get(id); if(!m) fail('not_found');const edit=this.db.prepare('SELECT markdown,revision,source_hash,source_version FROM minutes_edits WHERE meeting_id=?').get(id);const reviewKey=this.reviewSnapshot(m,edit);const reviewed=Boolean(reviewKey&&this.db.prepare('SELECT 1 FROM meeting_reviews WHERE meeting_id=? AND review_key=?').get(id,reviewKey));return {...m,retention_expires_at:m.retention_started_at!==null&&this.retentionSeconds!==null?m.retention_started_at+this.retentionSeconds:null,reviewKey,reviewed,edited_minutes:edit?.markdown??null,minutes_revision:edit?.revision??0,minutes_edited_stale:Boolean(edit&&(!m.minutes||edit.source_hash!==hash(Buffer.from(m.minutes))))}; }
+  adminGet(id) { if(!inLifecycleTransaction(this.db))return this.live([id],()=>this.adminGet(id));checkLiveInputsInTx(this.db,[id]); const m=this.db.prepare("SELECT id,owner,state,reason,chunks,bytes,digest,recorded_at,ended_at,time_trust,duration_ms,transcript,minutes,completed_at,retention_started_at,retention_basis,attempts,retry_at,failed_stage,last_error FROM meetings WHERE id=? AND state NOT IN ('deleted','deleting')").get(id); if(!m) fail('not_found');const edit=this.db.prepare('SELECT markdown,revision,source_hash,source_version FROM minutes_edits WHERE meeting_id=?').get(id);const reviewKey=this.reviewSnapshot(m,edit);const reviewed=Boolean(reviewKey&&this.db.prepare('SELECT 1 FROM meeting_reviews WHERE meeting_id=? AND review_key=?').get(id,reviewKey));return {...m,retention_expires_at:m.retention_started_at!==null&&this.retentionSeconds!==null?m.retention_started_at+this.retentionSeconds:null,reviewKey,reviewed,edited_minutes:edit?.markdown??null,minutes_revision:edit?.revision??0,minutes_edited_stale:Boolean(edit&&(!m.minutes||edit.source_hash!==hash(Buffer.from(m.minutes))))}; }
   adminBeginDelete(id) { const m=this.db.prepare("SELECT owner FROM meetings WHERE id=?").get(id);if(!m)fail('not_found');this.beginDelete(m.owner,id); }
   adminDelete(id) { this.adminBeginDelete(id);this.finishDelete(id); }
   beginDelete(owner,id) { return this.tx(()=>{const m=this.db.prepare('SELECT state FROM meetings WHERE id=? AND owner=?').get(id,owner);if(!m)fail('not_found');if(['deleting','deleted'].includes(m.state))return;invalidateRecordingsInTx(this.db,[id],'user_deleted');}); }

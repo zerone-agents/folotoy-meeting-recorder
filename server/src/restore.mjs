@@ -51,7 +51,8 @@ export function restoreDatabase({backupPath, safetyPath, outputPath}) {
   const hasEditVersion=hasEdits&&source.prepare('PRAGMA table_info(minutes_edits)').all().some(c=>c.name==='source_version');
   const edits=hasEdits?source.prepare(`SELECT e.meeting_id,e.markdown,e.revision,e.source_hash,${hasEditVersion?'e.source_version':'NULL AS source_version'} FROM minutes_edits e JOIN meetings m ON m.id=e.meeting_id WHERE m.state NOT IN ('deleting','deleted','cancelled')`).all():[];
   const pending=source.prepare("SELECT id,owner,chunk_limit FROM meetings WHERE state='uploading'").all();
-  const acknowledged=source.prepare("SELECT id,owner,chunks,bytes,digest,reason,recorded_at,time_trust,state,transcript,minutes,generation,attempts,last_error,failed_stage,retry_at,completed_at FROM meetings WHERE chunks IS NOT NULL AND state NOT IN ('deleting','deleted','cancelled')").all();
+  const hasEndedAt=source.prepare('PRAGMA table_info(meetings)').all().some(c=>c.name==='ended_at');
+  const acknowledged=source.prepare(`SELECT id,owner,chunks,bytes,digest,reason,recorded_at,${hasEndedAt?'ended_at':'NULL AS ended_at'},time_trust,state,transcript,minutes,generation,attempts,last_error,failed_stage,retry_at,completed_at FROM meetings WHERE chunks IS NOT NULL AND state NOT IN ('deleting','deleted','cancelled')`).all();
   const attempts=source.prepare("SELECT a.meeting_id,a.generation,a.stage,a.started_at,a.ended_at,a.outcome,a.error FROM processing_attempts a JOIN meetings m ON m.id=a.meeting_id WHERE m.state NOT IN ('deleting','deleted','cancelled')").all();
   const checkpoints=source.prepare("SELECT b.meeting_id,b.transcript_version,b.batch_key,b.data FROM minutes_batches b JOIN meetings m ON m.id=b.meeting_id WHERE m.state NOT IN ('deleting','deleted','cancelled')").all();
   snapshot=new DatabaseSync(backup,{readOnly:true});
@@ -84,8 +85,8 @@ export function restoreDatabase({backupPath, safetyPath, outputPath}) {
    for(const saved of target.prepare("SELECT id FROM meetings WHERE state NOT IN ('deleted','deleting','cancelled')").all())if(!known.has(saved.id))throw new Error('meeting_not_in_safety');
    // A durable device acknowledgment cannot be rolled back to an earlier upload.
    for(const row of acknowledged){
-    const saved=target.prepare('SELECT owner,chunks,bytes,digest,reason,recorded_at,time_trust,state FROM meetings WHERE id=?').get(row.id);
-    if(!saved || ['deleted','deleting','cancelled'].includes(saved.state) || ['owner','chunks','bytes','digest','reason','recorded_at','time_trust'].some(key=>saved[key]!==row[key]))throw new Error('acknowledged_audio_missing');
+    const saved=target.prepare('SELECT owner,chunks,bytes,digest,reason,recorded_at,ended_at,time_trust,state FROM meetings WHERE id=?').get(row.id);
+    if(!saved || ['deleted','deleting','cancelled'].includes(saved.state) || ['owner','chunks','bytes','digest','reason','recorded_at','ended_at','time_trust'].some(key=>saved[key]!==row[key]))throw new Error('acknowledged_audio_missing');
     const chunks=target.prepare('SELECT seq,data,digest FROM chunks WHERE meeting_id=? ORDER BY seq').all(row.id);const total=createHash('sha256');let bytes=0;
     if(chunks.length!==row.chunks)throw new Error('acknowledged_audio_missing');
     for(let i=0;i<chunks.length;i++){const chunk=chunks[i];if(chunk.seq!==i || createHash('sha256').update(chunk.data).digest('hex')!==chunk.digest)throw new Error('acknowledged_audio_corrupt');total.update(chunk.data);bytes+=chunk.data.length;}
@@ -112,7 +113,7 @@ export function restoreDatabase({backupPath, safetyPath, outputPath}) {
     const existing=target.prepare('SELECT owner FROM meetings WHERE id=?').get(row.id);
     if(existing && existing.owner!==row.owner)throw new Error('meeting_owner_mismatch');
     if(!existing)target.prepare('INSERT INTO meetings(id,owner,state) VALUES(?,?,?)').run(row.id,row.owner,row.state==='cancelled'?'cancelled':'deleted');
-    target.prepare("UPDATE meetings SET state=?,generation=generation+1,lease_token=NULL,lease_until=NULL,reason=NULL,chunks=NULL,bytes=NULL,digest=NULL,recorded_at=NULL,time_trust='uncalibrated',completed_at=NULL,transcript=NULL,minutes=NULL,attempts=0,last_error=NULL,failed_stage=NULL,retry_at=0 WHERE id=?").run(row.state==='cancelled'?'cancelled':'deleted',row.id);
+    target.prepare("UPDATE meetings SET state=?,generation=generation+1,lease_token=NULL,lease_until=NULL,reason=NULL,chunks=NULL,bytes=NULL,digest=NULL,recorded_at=NULL,ended_at=NULL,time_trust='uncalibrated',completed_at=NULL,transcript=NULL,minutes=NULL,attempts=0,last_error=NULL,failed_stage=NULL,retry_at=0 WHERE id=?").run(row.state==='cancelled'?'cancelled':'deleted',row.id);
     target.prepare('DELETE FROM minutes_edits WHERE meeting_id=?').run(row.id);
     target.prepare('DELETE FROM chunks WHERE meeting_id=?').run(row.id);
     target.prepare('DELETE FROM transcript_versions WHERE meeting_id=?').run(row.id);
