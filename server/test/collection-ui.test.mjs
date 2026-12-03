@@ -110,3 +110,15 @@ test('split preview shows grouping boundary and external impact; conflict refres
  const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();const id=await add(s,'a',1796000000);await add(s,'b',1796000061);const {ids,context,requests}=await ui(s);await ids.load.click();await ids.list.children[0].children[1].click();const split=descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent.includes('从此处拆分'));a.ok(split);await split.click();const dialog=context.document.body.children.at(-1);await descendants(dialog).find(x=>x.textContent==='预览影响').click();a.match(dialog.textContent,/调整前/);a.match(dialog.textContent,/调整后/);a.match(dialog.textContent,/分组 2/);a.match(dialog.textContent,/手动管理/);a.match(dialog.textContent,/已外发来源/);
  const dissolve={type:'dissolve',collectionId:id},p=s.collections.previewMembership(dissolve);s.collections.applyMembership(dissolve,p.expectedEpochs);const before=requests.length;await descendants(dialog).find(x=>x.textContent==='确认应用').click();a.equal(dialog.closed,true);a.ok(requests.slice(before).some(x=>x.startsWith('/admin/collections?')));a.match(ids.status.textContent,/成员已变化/);
 });
+
+test('member details show observed and estimated ends and preview uses the server intervals',async t=>{
+ const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();
+ const S=1796000000;addAudioSource(s,'observed',{start:S,duration:20,endedAt:S+380});await processOne(s,'observed','queued',adapters);const id=s.collections.forRecording('observed').id;await processCollectionOne(s,id,adapters);
+ addAudioSource(s,'estimated',{start:S+440,duration:20});await processOne(s,'estimated','queued',adapters);await processCollectionOne(s,id,adapters);
+ const {ids,context}=await ui(s);await ids.load.click();await ids.list.children[0].children[1].click();
+ a.match(ids.detail.textContent,/会话结束/);a.match(ids.detail.textContent,/结束时间（估算）/);a.match(ids.detail.textContent,/有效录音时长：20s/);a.match(ids.detail.textContent,/会话跨度.*460s.*含估算/);
+ const split=descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent==='从此处拆分');await split.click();
+ a.match(context.document.body.textContent,/会话结束/);a.match(context.document.body.textContent,/结束时间（估算）/);
+ await descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent==='版本 1 · 1 段').click();
+ a.match(ids.detail.textContent,/本版本会话跨度：380s（设备会话时间）/);a.doesNotMatch(ids.detail.textContent,/会话跨度：460s/);
+});

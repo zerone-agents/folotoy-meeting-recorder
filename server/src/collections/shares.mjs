@@ -1,3 +1,4 @@
+import {recordingInterval} from '../recording-time.mjs';
 import {randomBytes,createHash} from 'node:crypto';
 import {renderMinutesMarkdown,minutesForDownload} from '../markdown-minutes.mjs';
 import {formatCollectionTranscript} from '../collection-transcript-format.mjs';
@@ -8,7 +9,7 @@ export function collectionSnapshotInTx(store,collectionId,revision){
  const db=store.db,c=store.collections.get(collectionId);if(c.lifecycle!=='active')fail('not_found');
  const row=db.prepare("SELECT * FROM collection_revisions WHERE collection_id=? AND revision=? AND state='valid' AND minutes IS NOT NULL").get(collectionId,revision);if(!row)fail('not_found');
  const snapshot=store.collections.revisionSnapshot(row);store.live(snapshot.members.map(m=>m.recordingId),()=>{});
- const members=snapshot.members.map(m=>{const r=db.prepare('SELECT recorded_at,time_trust,duration_ms FROM meetings WHERE id=?').get(m.recordingId),t=db.prepare('SELECT data FROM transcript_versions WHERE meeting_id=? AND version_id=?').get(m.recordingId,m.transcriptVersion);if(!r||!t)fail('not_found');return {...m,recordedAt:r.recorded_at,timeTrust:r.time_trust,durationSeconds:r.duration_ms===null?null:r.duration_ms/1000,transcript:JSON.parse(t.data)}});
+ const members=snapshot.members.map(m=>{const r=db.prepare('SELECT recorded_at,ended_at,time_trust,duration_ms FROM meetings WHERE id=?').get(m.recordingId),t=db.prepare('SELECT data FROM transcript_versions WHERE meeting_id=? AND version_id=?').get(m.recordingId,m.transcriptVersion);if(!r||!t)fail('not_found');return {...m,recordedAt:r.recorded_at,endedAt:r.ended_at??null,interval:recordingInterval(r),timeTrust:r.time_trust,durationSeconds:r.duration_ms===null?null:r.duration_ms/1000,transcript:JSON.parse(t.data)}});
  return {row,snapshot,members,minutes:JSON.parse(row.minutes)};
 }
 export function createCollectionShare(store,{collectionId,revision,includeTranscript=false,allowDownload=false,days=7,contentSource='edited'}){

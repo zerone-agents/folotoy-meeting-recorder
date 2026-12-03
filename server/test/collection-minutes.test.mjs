@@ -50,3 +50,16 @@ test('optional unknown deadlines normalize like standalone minutes without weake
  const next=structuredClone(previous);next.actions[0].due='  ';next.changes=[{itemId:'action1',action:'keep',targetIds:['action1']}];a.equal(Object.hasOwn(validate(next,2,previous).actions[0],'due'),false);
  next.actions[0].due=42;a.throws(()=>validate(next,2,previous),/invalid_minutes/);
 });
+
+test('observed session span includes pauses while effective duration and historical input stay unchanged',()=>{
+ const map=new Map([...transcripts].map(([id,t],i)=>[id,{...t,durationSeconds:20,recordedAt:1796000000+(i?440:0),endedAt:1796000000+(i?460:380)}]));
+ const raw=first(),original=JSON.stringify(raw),snap=snapshot(2),snapBytes=JSON.stringify(snap);
+ const minutes=validateCollectionMinutes(raw,{snapshot:snap,transcripts:map});
+ a.equal(minutes.coverage.durationSeconds,40);a.equal(minutes.coverage.wallClockSeconds,460);a.equal(minutes.coverage.wallClockSource,'device');
+ a.equal(JSON.stringify(raw),original);a.equal(JSON.stringify(snap),snapBytes);
+ map.set('r1',{...map.get('r1'),endedAt:1796000480});a.equal(validateCollectionMinutes(raw,{snapshot:snap,transcripts:map}).coverage.wallClockSeconds,480);
+ map.set('r0',{...map.get('r0'),endedAt:null});
+ a.equal(validateCollectionMinutes(raw,{snapshot:snap,transcripts:map}).coverage.wallClockSource,'estimated');
+ map.set('r1',{...map.get('r1'),timeTrust:'unverified'});
+ const untrusted=validateCollectionMinutes(raw,{snapshot:snap,transcripts:map});a.equal(untrusted.coverage.wallClockSeconds,null);a.equal(untrusted.coverage.wallClockSource,null);
+});

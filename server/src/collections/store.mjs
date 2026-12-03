@@ -1,3 +1,4 @@
+import {recordingInterval} from '../recording-time.mjs';
 import {collectionPage,collectionDetail,collectionVersions,saveCollectionEdit,renameCollection,retryCollection,removeCollection} from './admin.mjs';
 import {inLifecycleTransaction,databaseNow,startRetentionInTx} from '../recording-lifecycle.mjs';
 import {validateCollectionMinutes,seedCollectionMinutes} from './minutes.mjs';
@@ -54,7 +55,7 @@ export class CollectionStore {
   }
   const beforeGroups=current.map(id=>({collectionId:id,recordingIds:this.members(id).map(m=>m.id)}));
   const externalSources=[...current.map(id=>({sourceType:'collection',id})),...sources.map(m=>({sourceType:'recording',id:m.id}))].map(ref=>({...ref,recipientCount:this.db.prepare('SELECT count(*) n FROM delivered_sources WHERE source_type=? AND source_id=?').get(ref.sourceType,ref.id).n})).filter(ref=>ref.recipientCount>0);
-  const members=sources.map(m=>({id:m.id,recorded_at:m.recorded_at,time_trust:m.time_trust,durationSeconds:m.duration_ms===null?null:m.duration_ms/1000}));
+  const members=sources.map(m=>({id:m.id,recorded_at:m.recorded_at,endedAt:m.ended_at??null,interval:recordingInterval(m),time_trust:m.time_trust,durationSeconds:m.duration_ms===null?null:m.duration_ms/1000}));
   return {change,expectedEpochs,groups,supersedes,beforeGroups,externalSources,members,manualManagedAfter:true,warnings:sources.some(x=>x.time_trust!=='trusted')?['explicit_untrusted_order']:[]};
  }
  applyMembership(change,expectedEpochs){return this.store.tx(()=>{
@@ -77,8 +78,8 @@ export class CollectionStore {
   for(const id of oldIds)this.db.prepare('DELETE FROM collection_members WHERE collection_id=?').run(id);
   for(const {c,ids,changed} of assignments){
    ids.forEach((id,i)=>this.db.prepare('INSERT INTO collection_members VALUES(?,?,?)').run(id,c.id,i));if(!changed)continue;affected.push(c.id);
-   const basis=ids.map(id=>{const r=this.db.prepare('SELECT recorded_at,time_trust,duration_ms FROM meetings WHERE id=?').get(id);return {id,...r}});
-   this.db.prepare('UPDATE collections SET membership_epoch=membership_epoch+1,manual_managed=?,grouping_basis=? WHERE id=?').run(manual?1:c.manual_managed,JSON.stringify({rule:'trusted-gap-v1',manual,records:basis}),c.id);
+   const basis=ids.map(id=>{const r=this.db.prepare('SELECT recorded_at,ended_at,time_trust,duration_ms FROM meetings WHERE id=?').get(id);return {id,...r,interval:recordingInterval(r)}});
+   this.db.prepare('UPDATE collections SET membership_epoch=membership_epoch+1,manual_managed=?,grouping_basis=? WHERE id=?').run(manual?1:c.manual_managed,JSON.stringify({rule:'trusted-gap-v2',manual,records:basis}),c.id);
    this.queueInTx(c.id);
    // A membership change invalidates the current pointer unless it is a prefix.
    if(c.latest_revision){const prior=this.db.prepare('SELECT recording_id FROM collection_revision_inputs WHERE collection_id=? AND revision=? ORDER BY ordinal').all(c.id,c.latest_revision).map(x=>x.recording_id);if(!equal(prior,ids.slice(0,prior.length)))this.db.prepare('UPDATE collections SET latest_revision=NULL WHERE id=?').run(c.id)}
@@ -97,7 +98,7 @@ export class CollectionStore {
   const members=this.members(id),transcripts=new Map();
   for(const row of members){if(!row.transcript)continue;let t;try{t=JSON.parse(row.transcript)}catch{continue}
    if(!this.db.prepare('SELECT 1 FROM transcript_versions WHERE meeting_id=? AND version_id=? AND data=?').get(row.id,t.versionId,row.transcript))continue;
-   transcripts.set(row.id,{...t,recordedAt:row.recorded_at,timeTrust:row.time_trust,durationSeconds:row.duration_ms===null?t.durationSeconds:row.duration_ms/1000,captureReason:row.reason});
+   transcripts.set(row.id,{...t,recordedAt:row.recorded_at,endedAt:row.ended_at??null,timeTrust:row.time_trust,durationSeconds:row.duration_ms===null?t.durationSeconds:row.duration_ms/1000,captureReason:row.reason});
   }return {members,transcripts};
  }
  revisionSnapshot(row){return {snapshotId:row.snapshot_id,collectionId:row.collection_id,revision:row.revision,membershipEpoch:row.membership_epoch,members:this.db.prepare('SELECT recording_id AS recordingId,transcript_version AS transcriptVersion FROM collection_revision_inputs WHERE collection_id=? AND revision=? ORDER BY ordinal').all(row.collection_id,row.revision).map(x=>({...x})),inputHash:row.input_hash}}
