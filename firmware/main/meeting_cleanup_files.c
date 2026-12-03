@@ -16,8 +16,7 @@ static bool verify_audio(void *ctx,const meeting_confirmation *receipt,const mee
 {
     meeting_cleanup_files *f=ctx;FILE *source=fopen(f->audio_path,"rb");if(!source)return false;
     meeting_manifest actual;
-    bool ok=meeting_upload_manifest_cancel(source,snapshot,receipt->manifest.recorded_at_present,
-        receipt->manifest.recorded_at,receipt->manifest.time_trust,&actual,f->cancelled,f->ctx)&&
+    bool ok=meeting_upload_manifest_cancel(source,snapshot,f->time,&actual,f->cancelled,f->ctx)&&
         meeting_receipt_matches(&receipt->manifest,&actual,true);
     if(fclose(source)!=0)ok=false;
     return ok;
@@ -37,7 +36,7 @@ static bool verify_absent(void *ctx)
 }
 bool meeting_cleanup_files_bind(meeting_cleanup_files *files,meeting_cleanup_io *io)
 {
-    if(!files||!io||!files->audio_path||!files->index_path||!files->cancelled||!files->close_readers||!files->read_space)return false;
+    if(!files||!files->time||!io||!files->audio_path||!files->index_path||!files->cancelled||!files->close_readers||!files->read_space)return false;
     *io=(meeting_cleanup_io){.ctx=files,.cancelled=cancelled,.audio_exists=audio_exists,.verify_audio=verify_audio,
         .close_readers=close_readers,.remove_audio=remove_audio,.remove_index=remove_index,.verify_absent_and_space=verify_absent};
     return true;

@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 static meeting_manifest expected;static int phase,first_put=-1,put_count;
-bool meeting_upload_manifest_cancel(FILE *f,const meeting_snapshot *s,bool ht,int64_t rt,uint8_t trust,meeting_manifest *out,meeting_cancel_fn cancel,void *ctx){(void)f;(void)s;(void)ht;(void)rt;(void)trust;(void)cancel;(void)ctx;*out=expected;return true;}
+bool meeting_upload_manifest_cancel(FILE *f,const meeting_snapshot *s,const meeting_recording_time *time,meeting_manifest *out,meeting_cancel_fn cancel,void *ctx){(void)f;(void)s;(void)time;(void)cancel;(void)ctx;*out=expected;return true;}
 bool meeting_upload_chunk(FILE *f,const meeting_snapshot *s,uint32_t seq,uint8_t *buf,size_t cap,size_t *len,uint8_t hash[32]){(void)f;(void)s;(void)seq;assert(cap>=3);memcpy(buf,"abc",3);memset(hash,7,32);*len=3;return true;}
 bool meeting_receipt_json_matches(const char *j,size_t n,int status,const meeting_manifest *m){(void)j;(void)n;(void)m;return status==200;}
 bool meeting_receipt_json_integrity_error(const char *j,size_t n,int status){(void)j;(void)n;(void)status;return false;}

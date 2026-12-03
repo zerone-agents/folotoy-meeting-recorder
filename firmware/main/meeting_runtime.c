@@ -84,14 +84,13 @@ meeting_delete_pass_result meeting_runtime_resume_deletions(const meeting_online
     }
     return result;
 }
-meeting_upload_result meeting_runtime_upload(uint32_t file_id,bool has_time,int64_t recorded_at,
-                                             uint8_t time_trust,const meeting_online_config *config)
+meeting_upload_result meeting_runtime_upload(uint32_t file_id,const meeting_online_config *config)
 {
     if(!config||!config->https.is_cancelled||!config->https.time_valid)return MEETING_UPLOAD_FAILED;
     if(!meeting_arbitration_upload_begin(&arbitration))return MEETING_UPLOAD_PAUSED;
     cancel_context ctx={.original=&config->https,.has_ip=config->has_ip,.network_ctx=config->network_ctx};meeting_online_config local=*config;
     local.https.cancel_ctx=&ctx;local.https.is_cancelled=cancelled;local.https.time_valid=time_valid;
-    meeting_upload_result result=meeting_store_upload(file_id,has_time,recorded_at,time_trust,&local);
+    meeting_upload_result result=meeting_store_upload(file_id,&local);
     if(result==MEETING_UPLOAD_CONFIRMED){
         meeting_cleanup_result cleaned=sc_store_cleanup_confirmed(file_id,cancelled,&ctx);
         if(cleaned==MEETING_CLEANUP_PAUSED)result=MEETING_UPLOAD_PAUSED;

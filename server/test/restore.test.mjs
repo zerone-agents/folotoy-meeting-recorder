@@ -207,3 +207,29 @@ test('current marked schema never rewrites an invalid attempted pending row',asy
   a.throws(()=>readSubscriptionSnapshot(s.db),error=>error.message==='invalid_subscription_state');
  }finally{s.close()}
 });
+
+test('restore preserves confirmed end and refuses old backup losing that end',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'meeting-end-restore-'));
+ try{
+  const live=join(dir,'live'),backup=join(dir,'backup'),older=join(dir,'older'),out=join(dir,'out');
+  let s=new MeetingStore(live);const b=Buffer.alloc(100);b.write('SCR1');b.writeUInt32LE(1,20);b.set([3,0xf8,0xff,0xfe],96);
+  const manifest={digest:digest(b),reason:'user',recordedAt:1796000000,timeTrust:'trusted',endedAt:1796000380};
+  s.putAudio('d','end',b,manifest);s.db.prepare('VACUUM INTO ?').run(backup);s.db.prepare('VACUUM INTO ?').run(older);s.close();
+  const old=new DatabaseSync(older);old.exec('ALTER TABLE meetings DROP COLUMN ended_at');old.close();
+  a.throws(()=>restoreDatabase({backupPath:older,safetyPath:live,outputPath:join(dir,'refused')}),/acknowledged_audio_missing/);
+  restoreDatabase({backupPath:backup,safetyPath:live,outputPath:out});s=new MeetingStore(out);a.equal(s.list('d','end').manifest.endedAt,manifest.endedAt);s.close();
+  const changed=new DatabaseSync(backup);changed.exec('UPDATE meetings SET ended_at=ended_at+1');changed.close();
+  a.throws(()=>restoreDatabase({backupPath:backup,safetyPath:live,outputPath:join(dir,'conflict')}),/acknowledged_audio_missing/);
+ }finally{rmSync(dir,{recursive:true,force:true})}
+});
+test('restore reads an old safety schema without modifying it and migration is repeatable',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'meeting-old-end-'));
+ try{
+  const live=join(dir,'live'),backup=join(dir,'backup'),out=join(dir,'out');let s=new MeetingStore(live);const b=Buffer.from('audio');
+  s.create('d','old');s.put('d','old',0,b,digest(b));s.finalize('d','old',{count:1,bytes:b.length,digest:digest(b),reason:'user'});s.db.prepare('VACUUM INTO ?').run(backup);s.close();
+  for(const path of [live,backup]){const db=new DatabaseSync(path);db.exec('ALTER TABLE meetings DROP COLUMN ended_at');db.close()}
+  restoreDatabase({backupPath:backup,safetyPath:live,outputPath:out});
+  const safety=new DatabaseSync(live,{readOnly:true});a.equal(safety.prepare('PRAGMA table_info(meetings)').all().some(c=>c.name==='ended_at'),false);safety.close();
+  for(let i=0;i<2;i++){s=new MeetingStore(out);a.equal(s.list('d','old').manifest.endedAt,null);s.close()}
+ }finally{rmSync(dir,{recursive:true,force:true})}
+});

@@ -4,17 +4,17 @@
 static bool key_for(const meeting_delete_proof_nvs *s,char key[10]){
  return s&&s->opened&&s->file_id&&snprintf(key,10,"p%08lx",(unsigned long)s->file_id)==9;
 }
-static int read_slot(void *ctx,uint8_t out[MEETING_CONFIRMATION_SIZE]){
- meeting_delete_proof_nvs *s=ctx;char key[10];size_t size=MEETING_CONFIRMATION_SIZE;
- if(!out||!key_for(s,key)||nvs_commit(s->handle)!=ESP_OK)return -1;
+static int read_slot(void *ctx,uint8_t *out,size_t capacity,size_t *length){
+ meeting_delete_proof_nvs *s=ctx;char key[10];size_t size=capacity;
+ if(!out||!length||capacity<MEETING_CONFIRMATION_SIZE||!key_for(s,key)||nvs_commit(s->handle)!=ESP_OK)return -1;
  esp_err_t err=nvs_get_blob(s->handle,key,out,&size);if(err==ESP_ERR_NVS_NOT_FOUND)return 1;
- if(err==ESP_ERR_NVS_INVALID_LENGTH||(err==ESP_OK&&size!=MEETING_CONFIRMATION_SIZE)){memset(out,0,MEETING_CONFIRMATION_SIZE);return 0;}
- return err==ESP_OK?0:-1;
+ if(err!=ESP_OK||size>capacity)return -1;
+ *length=size;return 0;
 }
-static bool write_slot(void *ctx,const uint8_t data[MEETING_CONFIRMATION_SIZE]){
+static bool write_slot(void *ctx,const uint8_t *data,size_t length){
  meeting_delete_proof_nvs *s=ctx;char key[10];meeting_confirmation proof;
- return data&&key_for(s,key)&&meeting_confirmation_decode(data,&proof)&&proof.file_id==s->file_id&&
-        nvs_set_blob(s->handle,key,data,MEETING_CONFIRMATION_SIZE)==ESP_OK&&nvs_commit(s->handle)==ESP_OK;
+ return data&&length==MEETING_CONFIRMATION_SIZE&&key_for(s,key)&&meeting_confirmation_decode(data,length,&proof)&&proof.file_id==s->file_id&&
+        nvs_set_blob(s->handle,key,data,length)==ESP_OK&&nvs_commit(s->handle)==ESP_OK;
 }
 bool meeting_delete_proof_nvs_open(meeting_delete_proof_nvs *s,uint32_t id,meeting_confirmation_io *io){
  if(!s||!io||!id)return false;

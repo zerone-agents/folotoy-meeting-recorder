@@ -21,6 +21,7 @@ typedef struct {
 #define ESP_ERR_NOT_FOUND 0x105
 #define ESP_ERR_HTTP_EAGAIN 0x7007
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t*);
+int esp_http_client_set_user_data(esp_http_client_handle_t,void*);
 int esp_http_client_set_url(esp_http_client_handle_t,const char*);
 int esp_http_client_delete_header(esp_http_client_handle_t,const char*);
 int esp_http_client_set_method(esp_http_client_handle_t,esp_http_client_method_t);

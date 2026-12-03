@@ -1,3 +1,4 @@
+import {recordingInterval} from '../recording-time.mjs';
 import {createHash} from 'node:crypto';
 import {evidenceError,locateModelEvidence} from '../evidence.mjs';
 import {validateMinutes} from '../minutes.mjs';
@@ -28,11 +29,13 @@ function coverageMetadata(snapshot,transcripts){
  const sources=snapshot.members.map(m=>transcripts.get(m.recordingId));
  const known=sources.every(t=>Number.isFinite(t.durationSeconds)&&t.durationSeconds>0&&t.durationSeconds<=1800);
  const durationSeconds=known?sources.reduce((n,t)=>n+t.durationSeconds,0):null;
- const first=sources[0],last=sources.at(-1),trusted=sources.every(t=>t.timeTrust==='trusted'&&Number.isSafeInteger(t.recordedAt)&&t.recordedAt>=946684800&&t.recordedAt<=4102444800);
- const wallClockSeconds=trusted&&known?last.recordedAt+last.durationSeconds-first.recordedAt:null;
+ const first=sources[0],trusted=sources.every(t=>t.timeTrust==='trusted'&&Number.isSafeInteger(t.recordedAt)&&t.recordedAt>=946684800&&t.recordedAt<=4102444800);
+ const intervals=sources.map(t=>recordingInterval({recorded_at:t.recordedAt,ended_at:t.endedAt,time_trust:t.timeTrust,duration_ms:Math.round(t.durationSeconds*1000)}));
+ const span=trusted&&known&&intervals.every(Boolean)?intervals.at(-1).end-intervals[0].start:null;
+ const wallClockSeconds=span!==null&&span>=0?span:null,wallClockSource=wallClockSeconds===null?null:intervals.every(i=>i.source==='device')?'device':'estimated';
  const duration=durationSeconds===null?'待确认':durationSeconds<60?`约${Math.round(durationSeconds)}秒（有效录音时长）`:`约${Math.round(durationSeconds/6)/10}分钟（有效录音时长）`;
  const date=trusted?new Date(first.recordedAt*1000).toISOString().slice(0,16).replace('T',' ')+' UTC（设备标记可信）':'待确认';
- return {coverage:{coveredCount:sources.length,durationSeconds,wallClockSeconds},duration,date};
+ return {coverage:{coveredCount:sources.length,durationSeconds,wallClockSeconds,wallClockSource},duration,date};
 }
 /** Validate actual source bytes and complete old-item dispositions, not semantic correctness. */
 export function validateCollectionMinutes(raw,{previous=null,snapshot,transcripts}){

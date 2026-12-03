@@ -1,4 +1,4 @@
-import {test} from 'node:test';import {strict as a} from 'node:assert';import {collectionFixture} from './collection-fixtures.mjs';import {MeetingStore} from '../src/store.mjs';
+import {test} from 'node:test';import {strict as a} from 'node:assert';import {collectionFixture,addAudioSource} from './collection-fixtures.mjs';import {MeetingStore} from '../src/store.mjs';
 const on=s=>s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();
 const ids=(s,id)=>s.collections.members(id).map(x=>x.id);
 test('late A after B keeps earliest-created collection identity and duplicate reconcile is inert',t=>{
@@ -35,4 +35,17 @@ test('legacy acceptance does not trigger automatic grouping and conflicting writ
 test('new next-day source does not regroup unrelated legacy pairs',t=>{
  const {store:s,addSource}=collectionFixture(t);const a0=addSource('a'),b=addSource('b',{start:1796000060});on(s);addSource('z',{start:1796086400});s.collections.reconcileOwner('device');
  a.deepEqual(ids(s,a0.id),['a']);a.deepEqual(ids(s,b.id),['b']);a.equal(s.db.prepare('SELECT count(*) n FROM collection_events').get().n,0);
+});
+
+test('paused sources expose the same observed intervals in grouping, preview and member detail',t=>{
+ const {store:s}=collectionFixture(t);on(s);const S=1796000000;
+ const b=addAudioSource(s,'B',{start:S+440,duration:20,endedAt:S+460});s.collections.setDuration('B',20);s.collections.reconcileOwner('device');
+ addAudioSource(s,'A',{start:S,duration:20,endedAt:S+380});s.collections.setDuration('A',20);s.collections.reconcileOwner('device');
+ a.deepEqual(ids(s,b.id),['A','B']);
+ const detail=s.collections.detail(b.id),preview=s.collections.previewMembership({type:'merge',recordingIds:['A','B']});
+ for(const members of [detail.members,preview.members]){
+  a.equal(members[0].endedAt,S+380);a.deepEqual(members[0].interval,{start:S,end:S+380,source:'device'});
+  a.equal(members[1].interval.start-members[0].interval.end,60);
+ }
+ const basis=JSON.parse(s.collections.get(b.id).grouping_basis);a.equal(basis.rule,'trusted-gap-v2');a.equal(basis.records[0].ended_at,S+380);a.equal(basis.records[0].interval.source,'device');
 });

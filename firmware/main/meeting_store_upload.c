@@ -24,27 +24,26 @@ static bool replay_snapshot(uint32_t file_id,const meeting_snapshot *source,meet
 
 static const char *TAG="meeting_upload";
 
-meeting_upload_result meeting_store_upload(uint32_t file_id, bool has_time,
-                                           int64_t recorded_at, uint8_t time_trust,
+meeting_upload_result meeting_store_upload(uint32_t file_id,
                                            const meeting_online_config *config)
 {
     if (!config) return MEETING_UPLOAD_FAILED;
     FILE *source = sc_store_upload_acquire(file_id);
     if (!source) {ESP_LOGW(TAG,"file %lu: acquire failed",(unsigned long)file_id);return MEETING_UPLOAD_FAILED;}
-    meeting_snapshot snapshot;
+    meeting_snapshot snapshot;meeting_recording_time time;
     meeting_upload_result result = MEETING_UPLOAD_FAILED;
     meeting_manifest manifest;
     ESP_LOGI(TAG,"file %lu: preparing snapshot",(unsigned long)file_id);
     esp_err_t prepared=sc_store_prepare_snapshot(file_id, &snapshot,config->https.is_cancelled,config->https.cancel_ctx);
     if(prepared==ESP_OK)ESP_LOGI(TAG,"file %lu: snapshot ready",(unsigned long)file_id);
-    if (prepared == ESP_OK) {
+    if (prepared == ESP_OK && sc_store_record_timing(file_id,&snapshot,&time)) {
 #if CONFIG_MEETING_SUPERVISED_TEST_REPLAY_UPLOAD
         meeting_snapshot replay;
         if(file_id==CONFIG_MEETING_SUPERVISED_TEST_REPLAY_FILE){
             if(!replay_snapshot(file_id,&snapshot,&replay))result=MEETING_UPLOAD_FAILED;
             else if(replay_complete)result=MEETING_UPLOAD_PAUSED;
             else {
-                result=meeting_online_session(source,&replay,has_time,recorded_at,time_trust,config,&manifest);
+                result=meeting_online_session(source,&replay,&time,config,&manifest);
                 if(result==MEETING_UPLOAD_CONFIRMED){
                     static const char hex[]="0123456789abcdef";char digest[65];
                     for(unsigned i=0;i<32;i++){digest[2*i]=hex[manifest.digest[i]>>4];digest[2*i+1]=hex[manifest.digest[i]&15];}digest[64]='\0';
@@ -57,12 +56,12 @@ meeting_upload_result meeting_store_upload(uint32_t file_id, bool has_time,
         }else
 #endif
         {
-        sc_confirmation_status status=sc_store_check_confirmation(source,&snapshot,has_time,recorded_at,time_trust,
+        sc_confirmation_status status=sc_store_check_confirmation(source,&snapshot,&time,
                                                                   config->https.is_cancelled,config->https.cancel_ctx);
         if (status==SC_CONFIRMATION_PRESENT) result=MEETING_UPLOAD_CONFIRMED;
         else if (status==SC_CONFIRMATION_ABSENT) {
             ESP_LOGI(TAG,"file %lu: preparing upload session",(unsigned long)file_id);
-            result = meeting_online_session(source, &snapshot, has_time, recorded_at, time_trust, config, &manifest);
+            result = meeting_online_session(source, &snapshot, &time, config, &manifest);
             if(result==MEETING_UPLOAD_FAILED)ESP_LOGW(TAG,"file %lu: remote session failed",(unsigned long)file_id);
             if (result == MEETING_UPLOAD_CONFIRMED && sc_store_confirm_upload(source, &snapshot, &manifest) != ESP_OK)
                 result = MEETING_UPLOAD_FAILED;

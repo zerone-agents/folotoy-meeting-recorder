@@ -157,6 +157,9 @@ run_static_checks() {
         tests/meeting/test_record.c main/meeting_record.c -o "${test_dir}/test_meeting_record"
     "${test_dir}/test_meeting_record"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/meeting/test_record_timing.c main/meeting_record_timing.c -o "${test_dir}/test_record_timing"
+    "${test_dir}/test_record_timing"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/meeting/test_seal.c main/meeting_seal.c -o "${test_dir}/test_meeting_seal"
     "${test_dir}/test_meeting_seal"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Itests/meeting/stubs -Imain \

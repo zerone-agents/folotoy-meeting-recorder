@@ -13,29 +13,35 @@ static void uuid_text(const uint8_t id[16], char out[37])
     out[p]='\0';
 }
 bool meeting_upload_manifest(FILE *file,const meeting_snapshot *snapshot,
-                             bool has_time,int64_t recorded_at,uint8_t time_trust,
+                             const meeting_recording_time *time,
                              meeting_manifest *out)
 {
-    return meeting_upload_manifest_cancel(file,snapshot,has_time,recorded_at,time_trust,out,NULL,NULL);
+    return meeting_upload_manifest_cancel(file,snapshot,time,out,NULL,NULL);
 }
 bool meeting_upload_manifest_cancel(FILE *file,const meeting_snapshot *snapshot,
-                             bool has_time,int64_t recorded_at,uint8_t time_trust,
+                             const meeting_recording_time *time,
                              meeting_manifest *out,meeting_cancel_fn cancelled,void *ctx)
 {
     if(!file||!snapshot||!out||!meeting_snapshot_matches_file_cancel(file,snapshot,cancelled,ctx))return false;
-    return meeting_upload_manifest_verified_cancel(file,snapshot,has_time,recorded_at,time_trust,out,cancelled,ctx);
+    return meeting_upload_manifest_verified_cancel(file,snapshot,time,out,cancelled,ctx);
 }
 bool meeting_upload_manifest_verified_cancel(FILE *file,const meeting_snapshot *snapshot,
-                             bool has_time,int64_t recorded_at,uint8_t time_trust,
+                             const meeting_recording_time *time,
                              meeting_manifest *out,meeting_cancel_fn cancelled,void *ctx)
 {
-    if(!file||!snapshot||!out || time_trust>2 || (!has_time&&time_trust==2) ||
-       (has_time&&(recorded_at<946684800||recorded_at>4102444800LL)))return false;
+    if(!file||!snapshot||!out||!time||time->time_trust>2||
+       (!time->recorded_at_present&&(time->time_trust==2||time->recorded_at!=0))||
+       (time->recorded_at_present&&(time->recorded_at<1735689600LL||time->recorded_at>4102444800LL))||
+       (!time->ended_at_present&&time->ended_at!=0)||
+       (time->ended_at_present&&(!time->recorded_at_present||time->time_trust!=2||
+        time->ended_at<time->recorded_at||time->ended_at>4102444800LL||
+        (double)(time->ended_at-time->recorded_at)+2.0<(double)snapshot->frames/50.0)))return false;
     meeting_scr1_scan_result scan={.valid_end=snapshot->valid_end,.frames=snapshot->frames};
     meeting_manifest result={0};uuid_text(snapshot->meeting_id,result.id);
     result.count=(uint32_t)((scan.valid_end+MEETING_UPLOAD_CHUNK_SIZE-1)/MEETING_UPLOAD_CHUNK_SIZE);
-    result.bytes=scan.valid_end;result.reason=snapshot->reason;result.recorded_at_present=has_time;
-    result.recorded_at=has_time?recorded_at:0;result.time_trust=time_trust;
+    result.bytes=scan.valid_end;result.reason=snapshot->reason;result.recorded_at_present=time->recorded_at_present;
+    result.recorded_at=time->recorded_at;result.time_trust=time->time_trust;
+    result.ended_at_present=time->ended_at_present;result.ended_at=time->ended_at;
     if(!result.count||result.count>8192 || !meeting_projection_digest_cancel(file,&scan,0,scan.valid_end,result.digest,cancelled,ctx))return false;
     *out=result;return true;
 }

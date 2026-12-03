@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <string.h>
 
-static const meeting_manifest expected = {
+static meeting_manifest expected = {
     .id = "00112233-4455-6677-8899-aabbccddeeff",
     .count = 7,
     .bytes = 25000,
@@ -59,11 +59,12 @@ bool meeting_https_bind(meeting_https_config *config, meeting_upload_transport *
 }
 
 bool meeting_upload_manifest_verified_cancel(FILE *source, const meeting_snapshot *snapshot,
-    bool has_time, int64_t recorded_at, uint8_t time_trust, meeting_manifest *out,
+    const meeting_recording_time *time, meeting_manifest *out,
     meeting_cancel_fn is_cancelled, void *ctx)
 {
     assert(source && snapshot && is_cancelled);
-    assert(has_time && recorded_at == expected.recorded_at && time_trust == expected.time_trust);
+    assert(time && time->recorded_at_present && time->recorded_at == expected.recorded_at && time->time_trust == expected.time_trust);
+    assert(time->ended_at_present==expected.ended_at_present&&time->ended_at==expected.ended_at);
     if (mock.manifest_fails || is_cancelled(ctx)) return false;
     *out = expected;
     return true;
@@ -97,7 +98,7 @@ static meeting_upload_result run_session(FILE *source, meeting_https_config *con
                                         meeting_manifest *confirmed)
 {
     const meeting_snapshot snapshot = {.valid_end = expected.bytes, .reason = expected.reason};
-    return meeting_upload_session(source, &snapshot, true, expected.recorded_at, expected.time_trust,
+    return meeting_upload_session(source, &snapshot, &(meeting_recording_time){.recorded_at_present=true,.recorded_at=expected.recorded_at,.time_trust=expected.time_trust,.ended_at_present=expected.ended_at_present,.ended_at=expected.ended_at},
                                   config, confirmed);
 }
 
@@ -178,6 +179,13 @@ int main(void)
     unconfirmed_whole_file(source);
     unavailable_whole_file_route(source);
     no_network_without_manifest(source);
+    memset(&mock,0,sizeof mock);expected.ended_at_present=true;expected.ended_at=expected.recorded_at+380;
+    mock.file_result=MEETING_UPLOAD_FAILED;mock.missing_route=true;mock.chunk_result=MEETING_UPLOAD_UNSUPPORTED;
+    meeting_https_config config={0};meeting_manifest confirmed={.count=77};
+    assert(run_session(source,&config,&confirmed)==MEETING_UPLOAD_UNSUPPORTED&&confirmed.count==77);
+    assert(mock.file_calls==1&&mock.chunk_calls==1&&mock.close_calls==1);
+    mock.chunk_result=MEETING_UPLOAD_CONFIRMED;
+    assert(run_session(source,&config,&confirmed)==MEETING_UPLOAD_CONFIRMED&&confirmed.ended_at_present&&confirmed.ended_at==expected.ended_at);
     fclose(source);
     return 0;
 }

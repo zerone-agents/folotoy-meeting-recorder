@@ -32,3 +32,8 @@ test('backup physically erases subscription secrets without changing the safety 
   s.close();
  }finally{rmSync(dir,{recursive:true,force:true})}
 });
+
+test('backup rejects ended metadata retained by a cancelled tombstone',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'meeting-backup-end-'));let s;
+ try{s=new MeetingStore(join(dir,'live'));s.cancel('d','cancelled');s.db.prepare("UPDATE meetings SET ended_at=? WHERE id='cancelled'").run(1796000380);a.throws(()=>backupDatabase({sourcePath:join(dir,'live'),outputPath:join(dir,'out')}),/backup_deleted_content/);a.equal(existsSync(join(dir,'out')),false)}finally{s?.close();rmSync(dir,{recursive:true,force:true})}
+});

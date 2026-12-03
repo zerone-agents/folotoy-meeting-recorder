@@ -10,12 +10,12 @@
 typedef struct {uint8_t data[MEETING_CONFIRMATION_SIZE];int present;} slot;
 typedef struct {int closed,space,valid;} env;
 static meeting_manifest expected;
-static int read_slot(void *ctx,uint8_t out[MEETING_CONFIRMATION_SIZE]){slot *s=ctx;if(!s->present)return 1;memcpy(out,s->data,sizeof(s->data));return 0;}
-static bool write_slot(void *ctx,const uint8_t data[MEETING_CONFIRMATION_SIZE]){slot *s=ctx;memcpy(s->data,data,sizeof(s->data));s->present=1;return true;}
-bool meeting_upload_manifest_cancel(FILE *f,const meeting_snapshot *s,bool has_time,int64_t time,uint8_t trust,
+static int read_slot(void *ctx,uint8_t *out,size_t capacity,size_t *length){assert(capacity>=MEETING_CONFIRMATION_SIZE);*length=MEETING_CONFIRMATION_SIZE;slot *s=ctx;if(!s->present)return 1;memcpy(out,s->data,sizeof(s->data));return 0;}
+static bool write_slot(void *ctx,const uint8_t *data,size_t length){assert(length==MEETING_CONFIRMATION_SIZE);slot *s=ctx;memcpy(s->data,data,sizeof(s->data));s->present=1;return true;}
+bool meeting_upload_manifest_cancel(FILE *f,const meeting_snapshot *s,const meeting_recording_time *time,
                                    meeting_manifest *out,meeting_cancel_fn cancelled,void *ctx)
 {
-    (void)s;(void)has_time;(void)time;(void)trust;env *e=ctx;
+    (void)s;(void)time;env *e=ctx;
     if(cancelled(ctx)||!e->valid||fgetc(f)!='x')return false;
     *out=expected;return true;
 }
@@ -34,7 +34,8 @@ int main(void)
         .meeting_id={0x12,0x34,0x56,0x78,0x12,0x34,0x41,0x23,0x81,0x23,0x12,0x34,0x56,0x78,0x9a,0xbc}};
     slot ack={0},intent={0};meeting_confirmation_io a={&ack,read_slot,write_slot},i={&intent,read_slot,write_slot};
     assert(meeting_confirmation_commit(&a,&receipt));env environment={0};
-    meeting_cleanup_files files={audio,index,cancelled,close_readers,read_space,&environment};meeting_cleanup_io io;
+    meeting_recording_time time={0};
+    meeting_cleanup_files files={audio,index,cancelled,close_readers,read_space,&environment,&time};meeting_cleanup_io io;
     assert(meeting_cleanup_files_bind(&files,&io));
     assert(meeting_cleanup_run(1,&snapshot,&a,&i,&io)==MEETING_CLEANUP_ERROR&&!intent.present&&access(audio,F_OK)==0);
     environment.valid=1;assert(meeting_cleanup_run(1,&snapshot,&a,&i,&io)==MEETING_CLEANUP_DONE);
