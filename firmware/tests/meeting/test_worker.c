@@ -20,10 +20,11 @@ size_t sc_store_list_range(size_t start,sc_file_entry_t *out,size_t capacity)
         if(at++>=start)out[n++]=items[i];
     }return n;
 }
-bool sc_store_record_time(uint32_t id,bool *present,int64_t *epoch,uint8_t *trust){if(missing_metadata&&id==2)return false;*present=id==2;*epoch=id==2?1800000000:0;*trust=id==2?2:0;return true;}
-meeting_upload_result meeting_runtime_upload(uint32_t id,bool has_time,int64_t recorded_at,uint8_t trust,const meeting_online_config *config)
+/* Metadata is read only inside the pinned store upload, never by this worker. */
+bool sc_store_record_time(uint32_t id,bool *present,int64_t *epoch,uint8_t *trust){(void)id;(void)present;(void)epoch;(void)trust;assert(0);return false;}
+meeting_upload_result meeting_runtime_upload(uint32_t id,const meeting_online_config *config)
 {
-    assert(config&&config->https.activity_generation&&has_time==(id==2)&&recorded_at==(id==2?1800000000:0)&&trust==(id==2?2:0));seen[calls]=id;
+    assert(config&&config->https.activity_generation);if(missing_metadata&&id==2)return MEETING_UPLOAD_FAILED;seen[calls]=id;
     meeting_upload_result result=answers[calls++];if(simulate_removal&&result==MEETING_UPLOAD_CONFIRMED)removed[id]=true;
     if(drop_after&&calls==drop_after)online=0;
     return result;
@@ -98,6 +99,10 @@ int main(void)
     calls=0;empty_first=0;answers[0]=answers[1]=answers[2]=MEETING_UPLOAD_CONFIRMED;
     r=meeting_worker_pass(&config,scratch,1);assert(r.attempted==3&&r.confirmed==3&&!r.paused);
     assert(seen[0]==1&&seen[1]==2&&seen[2]==3); /* bounded pages remain oldest first */
+    calls=0;answers[1]=MEETING_UPLOAD_UNSUPPORTED;
+    r=meeting_worker_pass(&config,scratch,3);assert(r.upgrade_required&&r.failed==1&&r.confirmed==2);
+    calls=0;answers[1]=MEETING_UPLOAD_CONFIRMED;
+    r=meeting_worker_pass(&config,scratch,3);assert(!r.upgrade_required&&r.confirmed==3);
     calls=0;simulate_removal=1;r=meeting_worker_pass(&config,scratch,2);
     assert(r.attempted==3&&r.confirmed==3&&sc_store_count()==0);
     assert(seen[0]==1&&seen[1]==2&&seen[2]==3); /* cleanup does not skip newer pages */

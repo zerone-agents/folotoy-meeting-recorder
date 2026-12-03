@@ -14,8 +14,7 @@ bool meeting_runtime_record_cancel(void);
 bool meeting_runtime_record_end(void);
 bool meeting_runtime_maintenance_acquire(void);
 bool meeting_runtime_maintenance_release(void);
-meeting_upload_result meeting_runtime_upload(uint32_t file_id, bool has_time, int64_t recorded_at,
-                                             uint8_t time_trust, const meeting_online_config *config);
+meeting_upload_result meeting_runtime_upload(uint32_t file_id, const meeting_online_config *config);
 meeting_cleanup_result meeting_runtime_resume_cleanup(void);
 typedef struct {unsigned attempted,completed,failed;bool paused;} meeting_delete_pass_result;
 /* Local steps can run offline; remote cancellation waits for trusted HTTPS. */

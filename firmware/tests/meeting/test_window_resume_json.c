@@ -7,8 +7,8 @@ static meeting_manifest expected;
 static meeting_remote_chunk server[16];
 static unsigned put_count[3];
 static int lose_reply;
-bool meeting_upload_manifest_cancel(FILE *f,const meeting_snapshot *s,bool ht,int64_t rt,uint8_t trust,meeting_manifest *out,meeting_cancel_fn cancel,void *ctx)
-{(void)f;(void)s;(void)ht;(void)rt;(void)trust;if(cancel(ctx))return false;*out=expected;return true;}
+bool meeting_upload_manifest_cancel(FILE *f,const meeting_snapshot *s,const meeting_recording_time *time,meeting_manifest *out,meeting_cancel_fn cancel,void *ctx)
+{(void)f;(void)s;(void)time;if(cancel(ctx))return false;*out=expected;return true;}
 bool meeting_upload_chunk(FILE *f,const meeting_snapshot *s,uint32_t seq,uint8_t *buf,size_t cap,size_t *len,uint8_t hash[32])
 {(void)f;(void)s;assert(seq<3 && cap>=3);memcpy(buf,"abc",3);memset(hash,(int)seq+1,32);*len=3;return true;}
 static bool cancelled(void *ctx){(void)ctx;return false;}

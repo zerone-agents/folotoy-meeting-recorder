@@ -43,6 +43,10 @@ bool meeting_receipt_json_matches(const char *json,size_t length,int status,cons
     if(!cJSON_IsString(reason))goto done;
     const char *reasons[]={"user","limit","storage","interrupted"};unsigned i;for(i=0;i<4;i++)if(!strcmp(reason->valuestring,reasons[i]))break;if(i==4)goto done;v.reason=(uint8_t)i;
     if(cJSON_IsNull(time))v.recorded_at_present=false;else{if(!number(time,946684800,4102444800.0,&n))goto done;v.recorded_at_present=true;v.recorded_at=(int64_t)n;}
+    const cJSON *ended=unique(m,"endedAt");
+    /* An absent optional field is legacy; a duplicate decoded key is invalid. */
+    if(!ended&&cJSON_GetObjectItemCaseSensitive(m,"endedAt"))goto done;
+    if(ended&&!cJSON_IsNull(ended)){if(!number(ended,946684800,4102444800.0,&n))goto done;v.ended_at_present=true;v.ended_at=(int64_t)n;}
     if(!cJSON_IsString(trust))goto done;
     const char *trusts[]={"uncalibrated","unverified","trusted"};for(i=0;i<3;i++)if(!strcmp(trust->valuestring,trusts[i]))break;if(i==3)goto done;v.time_trust=(uint8_t)i;
     ok=meeting_receipt_matches(expected,&v,true);

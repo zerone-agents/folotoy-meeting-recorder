@@ -36,6 +36,7 @@ typedef struct {
  int64_t deadline, started, dns_done, open_started, open_done, write_done;
  size_t written;
  bool response_mode_present;
+ bool response_mode_valid;
  bool retry_original_ca;
 } file_upload;
 
@@ -71,11 +72,19 @@ static bool clear_header(esp_http_client_handle_t c,const char *name)
  esp_err_t result=esp_http_client_delete_header(c,name);return result==ESP_OK||result==ESP_ERR_NOT_FOUND;
 }
 
-static esp_err_t file_response_event(esp_http_client_event_t *event)
+typedef struct { bool protocol_present,protocol_valid;file_upload *upload; } response_headers;
+static esp_err_t response_event(esp_http_client_event_t *event)
 {
- if (event->event_id==HTTP_EVENT_ON_HEADER && event->user_data && event->header_key &&
-     !strcasecmp(event->header_key,"X-Meeting-Upload-Mode")) {
-  file_upload *upload=event->user_data;
+ if(event->event_id!=HTTP_EVENT_ON_HEADER||!event->user_data||!event->header_key)return ESP_OK;
+ response_headers *headers=event->user_data;
+ if(!strcasecmp(event->header_key,"X-Meeting-Protocol-Version")){
+  headers->protocol_valid=!headers->protocol_present&&event->header_value&&!strcmp(event->header_value,"1");
+  headers->protocol_present=true;
+ }
+ if(headers->upload&&!strcasecmp(event->header_key,"X-Meeting-Upload-Mode")){
+  file_upload *upload=headers->upload;
+  const char *expected=upload->manifest->ended_at_present?"whole-v2":"whole-v1";
+  upload->response_mode_valid=!upload->response_mode_present&&event->header_value&&!strcmp(event->header_value,expected);
   upload->response_mode_present=true;
  }
  return ESP_OK;
@@ -92,11 +101,16 @@ static bool file_headers(esp_http_client_handle_t client,const meeting_manifest 
  static const char *trust[]={"uncalibrated","unverified","trusted"};
  if (esp_http_client_set_header(client,"X-Meeting-End-Reason",reasons[manifest->reason])!=ESP_OK ||
      esp_http_client_set_header(client,"X-Meeting-Time-Trust",trust[manifest->time_trust])!=ESP_OK) return false;
- if (!manifest->recorded_at_present) return true;
- char recorded_at[24];
- int length=snprintf(recorded_at,sizeof(recorded_at),"%" PRId64,manifest->recorded_at);
- return length>0 && (size_t)length<sizeof(recorded_at) &&
-     esp_http_client_set_header(client,"X-Meeting-Recorded-At",recorded_at)==ESP_OK;
+ char time[24];
+ if(manifest->recorded_at_present){
+  int length=snprintf(time,sizeof(time),"%" PRId64,manifest->recorded_at);
+  if(length<=0||(size_t)length>=sizeof(time)||esp_http_client_set_header(client,"X-Meeting-Recorded-At",time)!=ESP_OK)return false;
+ }
+ if(manifest->ended_at_present){
+  int length=snprintf(time,sizeof(time),"%" PRId64,manifest->ended_at);
+  if(length<=0||(size_t)length>=sizeof(time)||esp_http_client_set_header(client,"X-Meeting-Ended-At",time)!=ESP_OK)return false;
+ }
+ return true;
 }
 
 static bool request_internal(void *ctx,const char *method,const char *path,const char *type,const char *sha,
@@ -117,13 +131,10 @@ static bool request_internal(void *ctx,const char *method,const char *path,const
  char url[300],authorization[520];int n=snprintf(url,sizeof(url),"https://%s%s%s",ip,c->origin+8+strlen(c->tls_hostname),path);if(n<0||(size_t)n>=sizeof(url))return false;
  n=snprintf(authorization,sizeof(authorization),"Bearer %s",c->device_token);if(n<0||(size_t)n>=sizeof(authorization))return false;
  size_t heap_before=heap_caps_get_free_size(MALLOC_CAP_INTERNAL),largest_before=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
- esp_http_client_config_t cfg={.url=url,.cert_pem=c->ca_pem,.timeout_ms=3000,.disable_auto_redirect=true,.skip_cert_common_name_check=false,.common_name=c->tls_hostname};
- if (upload) {
-  cfg.event_handler=file_response_event;
-  cfg.user_data=upload;
- }
+ response_headers response_info={.upload=upload};
+ esp_http_client_config_t cfg={.url=url,.cert_pem=c->ca_pem,.timeout_ms=3000,.disable_auto_redirect=true,.skip_cert_common_name_check=false,.common_name=c->tls_hostname,.event_handler=response_event,.user_data=&response_info};
  esp_http_client_handle_t client=c->client;
- if(client){if(esp_http_client_set_url(client,url)!=ESP_OK){meeting_https_close(c);return false;}}
+ if(client){if(esp_http_client_set_user_data(client,&response_info)!=ESP_OK||esp_http_client_set_url(client,url)!=ESP_OK){meeting_https_close(c);return false;}}
  else {client=esp_http_client_init(&cfg);if(!client)return false;c->client=client;}
  bool ok=false;const char *stage="method",*reason="operation";size_t received=0;int read_result=0;esp_http_client_method_t verb;
  /* TLS setup and several bounded I/O operations share this budget.  A
@@ -195,6 +206,7 @@ static bool request_internal(void *ctx,const char *method,const char *path,const
   if(now>=progress_deadline)goto done;
   progress_deadline=progress_limit(now,deadline);
  }
+ if(!response_info.protocol_present||!response_info.protocol_valid){reason="protocol_version";goto done;}
  *status=esp_http_client_get_status_code(client);size_t total=0;
  stage="response_body";
  /* The parser may have consumed the full response while fetch_headers
@@ -251,6 +263,7 @@ done:;
   (void)stage;(void)reason;(void)received;(void)read_result;(void)detail;(void)tls_code;(void)tls_flags;(void)socket_errno;(void)have_ap;
  }
  (void)started;(void)heap_before;(void)largest_before;
+ if(esp_http_client_set_user_data(client,NULL)!=ESP_OK)ok=false;
  memset(authorization,0,sizeof(authorization));if(!ok)meeting_https_close(c);
  if(fallback&&!cancelled(c)){
   c->ca_pem=c->fallback_ca_pem;c->fallback_ca_pem=NULL;
@@ -305,6 +318,8 @@ meeting_upload_result meeting_https_upload_file(meeting_https_config *c,FILE *so
      !manifest_id_matches(snapshot,manifest)||manifest->reason>3||manifest->reason!=snapshot->reason||
      manifest->time_trust>2||(!manifest->recorded_at_present&&manifest->time_trust==2)||
      (manifest->recorded_at_present&&(manifest->recorded_at<946684800||manifest->recorded_at>4102444800LL))||
+     (manifest->ended_at_present&&(!manifest->recorded_at_present||manifest->time_trust!=2||manifest->recorded_at<1735689600||manifest->ended_at<manifest->recorded_at||manifest->ended_at>4102444800LL))||
+     (!manifest->ended_at_present&&manifest->ended_at!=0)||
      !manifest->bytes||manifest->bytes>INT_MAX||manifest->bytes!=snapshot->valid_end||
      manifest->count!=(manifest->bytes+MEETING_UPLOAD_CHUNK_SIZE-1)/MEETING_UPLOAD_CHUNK_SIZE)
   return MEETING_UPLOAD_FAILED;
@@ -312,8 +327,8 @@ meeting_upload_result meeting_https_upload_file(meeting_https_config *c,FILE *so
 
  const int64_t start=esp_timer_get_time();
  if(start<0||start>INT64_MAX-file_timeout_us)return MEETING_UPLOAD_FAILED;
- char path[72],digest[65],buffer[FILE_UPLOAD_BUFFER_SIZE];
- int length=snprintf(path,sizeof(path),"/meeting-service/meetings/%s/audio",manifest->id);
+ char path[80],digest[65],buffer[FILE_UPLOAD_BUFFER_SIZE];
+ int length=snprintf(path,sizeof(path),"/meeting-service/meetings/%s/audio%s",manifest->id,manifest->ended_at_present?"/v2":"");
  if(length<0||(size_t)length>=sizeof(path))return MEETING_UPLOAD_FAILED;
  static const char hex[]="0123456789abcdef";
  for(size_t i=0;i<sizeof(manifest->digest);i++) {
@@ -339,6 +354,7 @@ meeting_upload_result meeting_https_upload_file(meeting_https_config *c,FILE *so
   if(cancelled(c))return MEETING_UPLOAD_PAUSED;
   if(ok) {
    c->file_route_unavailable=(status==404||status==405)&&!upload.response_mode_present;
+   if(manifest->ended_at_present&&!upload.response_mode_valid)return MEETING_UPLOAD_FAILED;
    return meeting_receipt_json_matches(buffer,received,status,manifest)?MEETING_UPLOAD_CONFIRMED:MEETING_UPLOAD_FAILED;
   }
   if(!upload.retry_original_ca)break;

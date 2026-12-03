@@ -19,8 +19,8 @@
 typedef struct {int handle;char key[16];uint8_t value[256];size_t length;} entry;
 static uint32_t test_crc32(const uint8_t *p,size_t n){uint32_t c=~0u;for(size_t i=0;i<n;i++){c^=p[i];for(unsigned j=0;j<8;j++)c=(c>>1)^(0xedb88320u&(0u-(c&1u)));}return ~c;}
 static unsigned online_calls;
-meeting_upload_result meeting_online_session(FILE *f,const meeting_snapshot *s,bool ht,int64_t rt,uint8_t trust,const meeting_online_config *c,meeting_manifest *m)
-{(void)f;(void)s;(void)ht;(void)rt;(void)trust;(void)c;(void)m;online_calls++;return MEETING_UPLOAD_FAILED;}
+meeting_upload_result meeting_online_session(FILE *f,const meeting_snapshot *s,const meeting_recording_time *time,const meeting_online_config *c,meeting_manifest *m)
+{(void)f;(void)s;(void)time;(void)c;(void)m;online_calls++;return MEETING_UPLOAD_FAILED;}
 static entry entries[64];static int fail_index_unlink,fail_erase_handle,fail_seal_write,fail_delete_progress,fail_record_write,fail_retired_open,fail_retired_read,retired_namespace_missing;
 struct fake_nvs_iterator {int position,handle;};static struct fake_nvs_iterator iterator;
 static int namespace_id(const char *s){if(!strcmp(s,"meeting_rec"))return 1;if(!strcmp(s,"meeting_snap"))return 2;if(!strcmp(s,"meeting_ack"))return 3;if(!strcmp(s,"meeting_clean"))return 4;if(!strcmp(s,"meeting_done"))return 5;if(!strcmp(s,"meeting_dproof"))return 7;return 6;}
@@ -77,7 +77,8 @@ int main(void)
     assert(sc_store_upload_release(source)==ESP_OK);
     assert(sc_store_cleanup_confirmed(7,not_cancelled,NULL)==MEETING_CLEANUP_ERROR&&access(audio,F_OK)==0);
     source=sc_store_upload_acquire(7);assert(source);meeting_manifest manifest;
-    assert(meeting_upload_manifest(source,&snapshot,false,0,0,&manifest));assert(sc_store_confirm_upload(source,&snapshot,&manifest)==ESP_OK);
+    assert(sc_store_prepare_snapshot(7,&snapshot,not_cancelled,NULL)==ESP_OK);
+    assert(meeting_upload_manifest(source,&snapshot,&(meeting_recording_time){0},&manifest));assert(sc_store_confirm_upload(source,&snapshot,&manifest)==ESP_OK);
     assert(sc_store_upload_release(source)==ESP_OK);
     /* An unknown, CRC-valid snapshot alongside a known slot must not authorize cleanup. */
     entry *old_snapshot=find_entry(2,"m000000070");assert(old_snapshot && old_snapshot->length==MEETING_SNAPSHOT_SIZE);
@@ -88,9 +89,9 @@ int main(void)
     assert(sc_store_prepare_snapshot(7,&snapshot,not_cancelled,NULL)!=ESP_OK);
     assert(sc_store_upload_release(source)==ESP_OK);
     meeting_online_config upload_cfg={.https={.is_cancelled=not_cancelled}};
-    assert(meeting_store_upload(7,false,0,0,&upload_cfg)==MEETING_UPLOAD_FAILED && online_calls==0);
+    assert(meeting_store_upload(7,&upload_cfg)==MEETING_UPLOAD_FAILED && online_calls==0);
     sc_store_test_simulate_reboot();assert(sc_store_init()==ESP_OK);
-    assert(meeting_store_upload(7,false,0,0,&upload_cfg)==MEETING_UPLOAD_FAILED && online_calls==0);
+    assert(meeting_store_upload(7,&upload_cfg)==MEETING_UPLOAD_FAILED && online_calls==0);
     source=sc_store_upload_acquire(7);assert(source);
     assert(sc_store_prepare_snapshot(7,&snapshot,not_cancelled,NULL)!=ESP_OK);
     assert(sc_store_upload_release(source)==ESP_OK);
@@ -201,14 +202,14 @@ int main(void)
     assert(!sc_store_upload_acquire(9)); /* persisted intent blocks re-upload */
     assert(sc_store_prepare_delete_proof(9,not_cancelled,NULL)==ESP_OK&&find_entry(7,"p00000009"));
     meeting_confirmation expected_proof;entry *proof_entry=find_entry(7,"p00000009");
-    assert(meeting_confirmation_decode(proof_entry->value,&expected_proof));
+    assert(meeting_confirmation_decode(proof_entry->value,proof_entry->length,&expected_proof));
     assert(expected_proof.manifest.recorded_at_present&&expected_proof.manifest.recorded_at==1800000000&&expected_proof.manifest.time_trust==2);
     assert(!find_entry(3,"c00000009")); /* expected manifest is not an ack */
     assert(nvs_erase_key(7,"p00000009")==ESP_OK);
     assert(nvs_erase_key(6,"x000000090")==ESP_OK);
     source=sc_store_upload_acquire(9);assert(source);
     assert(sc_store_prepare_snapshot(9,&snapshot,not_cancelled,NULL)==ESP_OK&&snapshot.reason==3);
-    assert(meeting_upload_manifest(source,&snapshot,true,1800000000,2,&manifest)&&manifest.reason==3);
+    assert(meeting_upload_manifest(source,&snapshot,&(meeting_recording_time){.recorded_at_present=true,.recorded_at=1800000000,.time_trust=2},&manifest)&&manifest.reason==3);
     assert(sc_store_delete_visibility(9,not_cancelled,NULL)==MEETING_DELETE_UNKNOWN); /* upload owns it */
     assert(sc_store_upload_release(source)==ESP_OK);
     assert(sc_store_delete_visibility(9,not_cancelled,NULL)==MEETING_DELETE_UNCONFIRMED);
@@ -249,14 +250,14 @@ int main(void)
     sc_store_test_simulate_reboot();assert(sc_store_init()==ESP_OK&&sc_store_ready());
     source=sc_store_upload_acquire(11);assert(source);
     assert(sc_store_prepare_snapshot(11,&snapshot,not_cancelled,NULL)==ESP_OK&&snapshot.reason==0);
-    assert(meeting_upload_manifest(source,&snapshot,false,0,0,&manifest)&&manifest.reason==0);
+    assert(meeting_upload_manifest(source,&snapshot,&(meeting_recording_time){0},&manifest)&&manifest.reason==0);
     assert(sc_store_upload_release(source)==ESP_OK);
     for(uint32_t id=12;id<=13;id++){
         uint8_t end_intent=(uint8_t)(id-10); /* limit, then storage full */
         assert(sc_store_begin(id,0)==ESP_OK&&sc_store_append(frame,sizeof(frame))==ESP_OK&&sc_store_end(0,end_intent)==ESP_OK);
         source=sc_store_upload_acquire(id);assert(source);
         assert(sc_store_prepare_snapshot(id,&snapshot,not_cancelled,NULL)==ESP_OK&&snapshot.reason==end_intent-1);
-        assert(meeting_upload_manifest(source,&snapshot,false,0,0,&manifest)&&manifest.reason==end_intent-1);
+        assert(meeting_upload_manifest(source,&snapshot,&(meeting_recording_time){0},&manifest)&&manifest.reason==end_intent-1);
         assert(sc_store_upload_release(source)==ESP_OK);
     }
     sc_file_entry_t all[8],window[2];size_t count=sc_store_list(all,8);assert(count>=4);
@@ -325,6 +326,51 @@ int main(void)
     sc_store_test_simulate_reboot();assert(sc_store_init()==ESP_OK&&sc_store_ready());
     source=sc_store_upload_acquire(16);assert(source&&sc_store_prepare_snapshot(16,&snapshot,not_cancelled,NULL)==ESP_OK&&snapshot.reason==3);
     assert(sc_store_upload_release(source)==ESP_OK&&access(index,F_OK)==0);
+    /* Freeze before I/O: failure before metadata, before seal and after seal. */
+    meeting_recording_time timed={.recorded_at_present=true,.recorded_at=1800000000,.time_trust=2,.ended_at_present=true,.ended_at=1800000380},observed;
+    for(uint32_t id=22;id<=24;id++){
+        assert(sc_store_begin_timed(id,1800000000,1800000000)==ESP_OK);
+        assert(sc_store_append(frame,sizeof frame)==ESP_OK);
+        fail_record_write=id==22;fail_seal_write=id==23;
+        esp_err_t saved=sc_store_end_timed(1800000380,1,&timed);
+        assert((saved==ESP_OK)==(id==24));fail_record_write=fail_seal_write=0;
+        sc_store_test_simulate_reboot();assert(sc_store_init()==ESP_OK&&sc_store_ready());
+        source=sc_store_upload_acquire(id);assert(source);
+        assert(!sc_store_record_timing(id,&snapshot,&observed)); /* not prepared on this pin */
+        assert(sc_store_prepare_snapshot(id,&snapshot,not_cancelled,NULL)==ESP_OK);
+        assert(sc_store_record_timing(id,&snapshot,&observed));
+        assert(observed.recorded_at_present&&observed.recorded_at==1800000000);
+        assert(observed.ended_at_present==(id==24)&&observed.ended_at==(id==24?1800000380:0));
+        meeting_snapshot other=snapshot;other.frames++;
+        assert(!sc_store_record_timing(id,&other,&observed));
+        assert(!sc_store_record_timing(id+1,&snapshot,&observed));
+        assert(sc_store_upload_release(source)==ESP_OK);
+        /* Rebooted retry cannot change an unknown recovery end into a known one. */
+        sc_store_test_simulate_reboot();assert(sc_store_init()==ESP_OK);
+        source=sc_store_upload_acquire(id);assert(source&&sc_store_prepare_snapshot(id,&snapshot,not_cancelled,NULL)==ESP_OK);
+        assert(sc_store_record_timing(id,&snapshot,&observed)&&observed.ended_at_present==(id==24));
+        if(id==24){
+            assert(meeting_upload_manifest(source,&snapshot,&observed,&manifest));
+            meeting_manifest wrong=manifest;wrong.ended_at++;
+            assert(sc_store_confirm_upload(source,&snapshot,&wrong)!=ESP_OK&&!find_entry(3,"c00000018"));
+            assert(sc_store_confirm_upload(source,&snapshot,&manifest)==ESP_OK);
+            assert(sc_store_check_confirmation(source,&snapshot,&observed,not_cancelled,NULL)==SC_CONFIRMATION_PRESENT);
+            meeting_recording_time wrong_time=observed;wrong_time.ended_at++;
+            assert(sc_store_check_confirmation(source,&snapshot,&wrong_time,not_cancelled,NULL)==SC_CONFIRMATION_ERROR);
+        }
+        assert(sc_store_upload_release(source)==ESP_OK);
+        if(id==24){
+            entry *meta=find_entry(1,"r00000018");assert(meta);meeting_record changed;
+            assert(meeting_record_decode(meta->value,meta->length,&changed));changed.ended_at++;
+            assert(meeting_record_encode(&changed,meta->value));
+            assert(sc_store_cleanup_confirmed(id,not_cancelled,NULL)==MEETING_CLEANUP_ERROR);
+            changed.ended_at--;assert(meeting_record_encode(&changed,meta->value));
+            assert(sc_store_cleanup_confirmed(id,not_cancelled,NULL)==MEETING_CLEANUP_DONE);
+            continue;
+        }
+        snprintf(index,sizeof(index),"%s/rec/%u.dat",SC_STORE_BASE_PATH,id);assert(unlink(index)==0);
+        snprintf(index,sizeof(index),"%s/rec/%u.idx",SC_STORE_BASE_PATH,id);assert(unlink(index)==0);
+    }
     /* The following cleanup is for this host fixture only. */
     snprintf(index,sizeof(index),"%s/rec/16.dat",SC_STORE_BASE_PATH);unlink(index);
     snprintf(index,sizeof(index),"%s/rec/16.idx",SC_STORE_BASE_PATH);unlink(index);

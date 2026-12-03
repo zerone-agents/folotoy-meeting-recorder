@@ -12,6 +12,7 @@ idf_component_register(
          "meeting_scr1_file.c"
          "meeting_snapshot.c"
          "meeting_record.c"
+         "meeting_record_timing.c"
          "meeting_frame_barrier.c"
          "meeting_writer_signal.c"
          "meeting_deletion.c"

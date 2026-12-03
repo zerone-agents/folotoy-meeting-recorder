@@ -12,9 +12,9 @@ void mbedtls_sha256_free(mbedtls_sha256_context *c){(void)c;}
 typedef struct {uint8_t deletion[2][MEETING_DELETION_SIZE],proof[MEETING_CONFIRMATION_SIZE];bool has_deletion[2],has_proof,online;FILE *file;meeting_snapshot snap;meeting_confirmation_io proof_io;int requests;} fixture;
 static int dr(void *ctx,unsigned slot,uint8_t *out){fixture *f=ctx;if(!f->has_deletion[slot])return 1;memcpy(out,f->deletion[slot],MEETING_DELETION_SIZE);return 0;}
 static bool dw(void *ctx,unsigned slot,const uint8_t *in){fixture *f=ctx;memcpy(f->deletion[slot],in,MEETING_DELETION_SIZE);f->has_deletion[slot]=true;return true;}
-static int pr(void *ctx,uint8_t *out){fixture *f=ctx;if(!f->has_proof)return 1;memcpy(out,f->proof,MEETING_CONFIRMATION_SIZE);return 0;}
-static bool pw(void *ctx,const uint8_t *in){fixture *f=ctx;memcpy(f->proof,in,MEETING_CONFIRMATION_SIZE);f->has_proof=true;return true;}
-static bool ensure(void *ctx,const meeting_deletion *d){fixture *f=ctx;meeting_manifest expected;if(f->has_proof)return meeting_delete_proof_load(d->file_id,&f->snap,&f->proof_io,&expected);return f->file&&meeting_delete_proof_prepare(d->file_id,f->file,&f->snap,false,0,0,&f->proof_io,NULL,NULL);}
+static int pr(void *ctx,uint8_t *out,size_t capacity,size_t *length){fixture *f=ctx;if(!f->has_proof)return 1;assert(capacity>=MEETING_CONFIRMATION_SIZE);memcpy(out,f->proof,MEETING_CONFIRMATION_SIZE);*length=MEETING_CONFIRMATION_SIZE;return 0;}
+static bool pw(void *ctx,const uint8_t *in,size_t length){fixture *f=ctx;assert(length==MEETING_CONFIRMATION_SIZE);memcpy(f->proof,in,length);f->has_proof=true;return true;}
+static bool ensure(void *ctx,const meeting_deletion *d){fixture *f=ctx;meeting_manifest expected;if(f->has_proof)return meeting_delete_proof_load(d->file_id,&f->snap,&f->proof_io,&expected);return f->file&&meeting_delete_proof_prepare(d->file_id,f->file,&f->snap,&(meeting_recording_time){0},&f->proof_io,NULL,NULL);}
 static bool remove_local(void *ctx,const meeting_deletion *d){fixture *f=ctx;(void)d;if(f->file){assert(fclose(f->file)==0);f->file=NULL;}return true;}
 static int cancel_remote(void *ctx,const meeting_deletion *d){fixture *f=ctx;meeting_manifest expected;assert(meeting_delete_proof_load(d->file_id,&f->snap,&f->proof_io,&expected));f->requests++;return f->online?1:0;}
 int main(void){

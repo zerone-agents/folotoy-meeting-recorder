@@ -20,10 +20,9 @@ meeting_cleanup_result sc_store_cleanup_confirmed(uint32_t id,meeting_cancel_fn 
 {(void)id;if(interrupt_cleanup){assert(meeting_runtime_record_request());assert(cancelled(ctx));assert(!meeting_runtime_record_acquire());return MEETING_CLEANUP_PAUSED;}return MEETING_CLEANUP_DONE;}
 meeting_cleanup_result sc_store_resume_cleanups(meeting_cancel_fn cancelled,void *ctx)
 {return cancelled(ctx)?MEETING_CLEANUP_PAUSED:MEETING_CLEANUP_DONE;}
-meeting_upload_result meeting_store_upload(uint32_t id,bool has_time,int64_t recorded_at,uint8_t trust,
-                                           const meeting_online_config *config)
+meeting_upload_result meeting_store_upload(uint32_t id,                                           const meeting_online_config *config)
 {
-    (void)has_time;(void)recorded_at;(void)trust;assert(id==4);calls++;
+    assert(id==4);calls++;
     assert(config->https.time_valid(config->https.cancel_ctx));
     assert(!config->https.is_cancelled(config->https.cancel_ctx));
     if(drop_during_prepare){network_up=0;assert(config->https.is_cancelled(config->https.cancel_ctx));return MEETING_UPLOAD_PAUSED;}
@@ -38,18 +37,18 @@ int main(void)
     meeting_online_config config={.https={.is_cancelled=cancel,.time_valid=time_ok}};
     meeting_runtime_init();
     assert(meeting_runtime_resume_cleanup()==MEETING_CLEANUP_DONE);
-    assert(meeting_runtime_upload(4,false,0,0,&config)==MEETING_UPLOAD_PAUSED && calls==1);
+    assert(meeting_runtime_upload(4,&config)==MEETING_UPLOAD_PAUSED && calls==1);
     assert(meeting_runtime_record_acquire());
-    assert(meeting_runtime_upload(4,false,0,0,&config)==MEETING_UPLOAD_PAUSED && calls==1);
+    assert(meeting_runtime_upload(4,&config)==MEETING_UPLOAD_PAUSED && calls==1);
     assert(meeting_runtime_record_end());
     assert(meeting_runtime_record_request());assert(meeting_runtime_record_cancel());
-    assert(meeting_runtime_upload(4,false,0,0,&config)==MEETING_UPLOAD_PAUSED && calls==2);
+    assert(meeting_runtime_upload(4,&config)==MEETING_UPLOAD_PAUSED && calls==2);
     assert(meeting_runtime_record_cancel());
     assert(meeting_runtime_record_request());assert(meeting_runtime_record_acquire());assert(meeting_runtime_record_end());
-    interrupt_cleanup=1;assert(meeting_runtime_upload(4,false,0,0,&config)==MEETING_UPLOAD_PAUSED);
+    interrupt_cleanup=1;assert(meeting_runtime_upload(4,&config)==MEETING_UPLOAD_PAUSED);
     assert(meeting_runtime_record_acquire());assert(meeting_runtime_resume_cleanup()==MEETING_CLEANUP_PAUSED);
     assert(meeting_runtime_record_end());interrupt_cleanup=0;assert(meeting_runtime_resume_cleanup()==MEETING_CLEANUP_DONE);
-    config.has_ip=ip;drop_during_prepare=1;assert(meeting_runtime_upload(4,false,0,0,&config)==MEETING_UPLOAD_PAUSED);
+    config.has_ip=ip;drop_during_prepare=1;assert(meeting_runtime_upload(4,&config)==MEETING_UPLOAD_PAUSED);
     network_up=1;drop_during_prepare=0;
     delete_enabled=1;config.has_ip=ip;
     meeting_delete_pass_result d=meeting_runtime_resume_deletions(&config);

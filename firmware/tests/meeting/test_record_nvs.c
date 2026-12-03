@@ -21,5 +21,16 @@ int main(void){
  memset(blob,0,sizeof blob);memcpy(blob,"MR01",4);blob[4]=77;memset(blob+8,5,16);uint32_t c=crc(blob,28);for(unsigned i=0;i<4;i++)blob[28+i]=(uint8_t)(c>>(8*i));size=MEETING_RECORD_LEGACY_SIZE;
  assert(meeting_record_nvs_read(1,77,&b)==MEETING_RECORD_OK&&!b.recorded_at_present);
  assert(meeting_record_nvs_end_intent(1,77,1));assert(size==MEETING_RECORD_SIZE&&meeting_record_nvs_read(1,77,&b)==MEETING_RECORD_OK&&b.end_intent==1&&!b.recorded_at_present);
+ /* Start and end identity are committed and read back together. */
+ size=0;a.meeting_id[0]=5;
+ assert(meeting_record_nvs_create(1,&a));
+ meeting_recording_time t={.recorded_at_present=true,.recorded_at=1800000000,.time_trust=2,.ended_at_present=true,.ended_at=1800000380};
+ fail=1;assert(!meeting_record_nvs_end_timed(1,77,2,&t));fail=0;
+ assert(meeting_record_nvs_end_timed(1,77,2,&t));
+ assert(meeting_record_nvs_read(1,77,&b)==MEETING_RECORD_OK&&b.end_intent==2&&b.ended_at_present&&b.ended_at==t.ended_at);
+ t.ended_at++;assert(!meeting_record_nvs_end_timed(1,77,2,&t));t.ended_at--;
+ t.recorded_at++;assert(!meeting_record_nvs_end_timed(1,77,2,&t));t.recorded_at--;
+ assert(!meeting_record_nvs_end_intent(1,77,2));
+ assert(meeting_record_nvs_end_timed(1,77,2,&t));
  return 0;
 }

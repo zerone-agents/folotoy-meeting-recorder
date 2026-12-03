@@ -3,7 +3,19 @@
 #include <string.h>
 #include <stdio.h>
 static const char *valid="{\"id\":\"12345678-1234-4123-8123-123456789abc\",\"committed\":true,\"manifest\":{\"count\":2,\"bytes\":100,\"digest\":\"0707070707070707070707070707070707070707070707070707070707070707\",\"reason\":\"interrupted\",\"recordedAt\":null,\"timeTrust\":\"uncalibrated\"}}";
-int main(void){meeting_manifest m={.count=2,.bytes=100,.reason=3};memcpy(m.id,"12345678-1234-4123-8123-123456789abc",37);memset(m.digest,7,32);assert(meeting_receipt_json_matches(valid,strlen(valid),200,&m));assert(!meeting_receipt_json_matches(valid,strlen(valid),500,&m));assert(!meeting_receipt_json_matches(valid,strlen(valid)-1,200,&m));const char *bad="{\"id\":\"12345678-1234-4123-8123-123456789abc\",\"committed\":true,\"committed\":false,\"manifest\":{}}";assert(!meeting_receipt_json_matches(bad,strlen(bad),200,&m));bad="{\"id\":\"12345678-1234-4123-8123-123456789abc\\u0000x\",\"committed\":true,\"manifest\":{}}";assert(!meeting_receipt_json_matches(bad,strlen(bad),200,&m));
+static void test_end_receipt(void){
+ meeting_manifest m={.count=2,.bytes=100,.reason=3};memcpy(m.id,"12345678-1234-4123-8123-123456789abc",37);memset(m.digest,7,32);
+ char response[1024];
+ snprintf(response,sizeof response,"%.*s,\"endedAt\":null,\"end\\u0065dAt\":null}}",(int)strlen(valid)-2,valid);
+ assert(!meeting_receipt_json_matches(response,strlen(response),200,&m));
+ snprintf(response,sizeof response,"%.*s,\"endedAt\":null}}",(int)strlen(valid)-2,valid);assert(meeting_receipt_json_matches(response,strlen(response),200,&m));
+ const char *prefix="{\"id\":\"12345678-1234-4123-8123-123456789abc\",\"committed\":true,\"manifest\":{\"count\":2,\"bytes\":100,\"digest\":\"0707070707070707070707070707070707070707070707070707070707070707\",\"reason\":\"interrupted\",\"recordedAt\":1796000000,\"timeTrust\":\"trusted\"";
+ m.recorded_at_present=true;m.recorded_at=1796000000;m.time_trust=2;m.ended_at_present=true;m.ended_at=1796000380;
+ snprintf(response,sizeof response,"%s,\"endedAt\":1796000380}}",prefix);assert(meeting_receipt_json_matches(response,strlen(response),200,&m));
+ const char *bad[]={"",",\"endedAt\":null",",\"endedAt\":\"1796000380\"",",\"endedAt\":1796000381",",\"endedAt\":1796000380,\"endedAt\":1796000380",",\"endedAt\":1796000380,\"end\\u0065dAt\":1796000380"};
+ for(size_t i=0;i<sizeof bad/sizeof *bad;i++){snprintf(response,sizeof response,"%s%s}}",prefix,bad[i]);assert(!meeting_receipt_json_matches(response,strlen(response),200,&m));}
+}
+int main(void){test_end_receipt();meeting_manifest m={.count=2,.bytes=100,.reason=3};memcpy(m.id,"12345678-1234-4123-8123-123456789abc",37);memset(m.digest,7,32);assert(meeting_receipt_json_matches(valid,strlen(valid),200,&m));assert(!meeting_receipt_json_matches(valid,strlen(valid),500,&m));assert(!meeting_receipt_json_matches(valid,strlen(valid)-1,200,&m));const char *bad="{\"id\":\"12345678-1234-4123-8123-123456789abc\",\"committed\":true,\"committed\":false,\"manifest\":{}}";assert(!meeting_receipt_json_matches(bad,strlen(bad),200,&m));bad="{\"id\":\"12345678-1234-4123-8123-123456789abc\\u0000x\",\"committed\":true,\"manifest\":{}}";assert(!meeting_receipt_json_matches(bad,strlen(bad),200,&m));
  const char *error="{\"error\":\"integrity\"}";assert(meeting_receipt_json_integrity_error(error,strlen(error),409));
  const char *cancelled="{\"state\":\"cancelled\"}";
  assert(meeting_cancel_json_parse(cancelled,strlen(cancelled),200,&m)==MEETING_CANCEL_CANCELLED);

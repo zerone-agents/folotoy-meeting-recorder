@@ -40,6 +40,7 @@ static const char *upload_detail_text(meeting_network_state state)
     case MEETING_NETWORK_CLOCK_REQUIRED:return "等待同步时间";
     case MEETING_NETWORK_SYNCING:return "正在上传";
     case MEETING_NETWORK_RETRY:return "等待重新上传";
+    case MEETING_NETWORK_UPGRADE_REQUIRED:return "服务需升级";
     case MEETING_NETWORK_STOPPING:return "正在停止上传";
     default:return "";
     }
