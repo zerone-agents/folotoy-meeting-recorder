@@ -1,6 +1,8 @@
 const failureCodes=new Set(['collection_input_too_large','minutes_provider_failed','minutes_incomplete','minutes_invalid_json','minutes_response_too_large','invalid_minutes','invalid_item','duplicate_item','invalid_item_disposition','kept_item_changed','modified_item_missing_new_evidence','modified_item_missing_old_evidence','new_item_missing_new_evidence','invalid_evidence_recording','invalid_evidence_version','invalid_evidence_segment','invalid_evidence_range','invalid_evidence_quote','invalid_evidence_format','invalid_evidence_missing','invalid_evidence_ambiguous','invalid_previous_snapshot','provider_timeout']);
 /** Shares the recording worker pool; no parallel second budget. */
-export async function processCollectionOne(store,id,{collectionMinutes,leaseSeconds=90,activeWork,shutdownSignal,requestTimeoutMs=600000}={}){
+// A verified cumulative request can take over nine minutes; allow headroom
+// without changing the standalone worker or removing the per-attempt deadline.
+export async function processCollectionOne(store,id,{collectionMinutes,leaseSeconds=90,activeWork,shutdownSignal,requestTimeoutMs=1200000}={}){
  if(!Number.isSafeInteger(requestTimeoutMs)||requestTimeoutMs<1)throw Error('invalid_timeout');if(shutdownSignal?.aborted)return false;
  const lease=store.collections.claim(id,{leaseSeconds,modelKey:collectionMinutes?.cacheScope??'collection-default-v1'});if(!lease)return false;
  const abort=new AbortController(),key='collection:'+id;activeWork?.set(key,abort);let lost=false;

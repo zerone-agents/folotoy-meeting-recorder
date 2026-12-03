@@ -19,6 +19,7 @@ export function mountCollectionAdminRoutes(app,store,{admin,json}){
  app.post('/admin/collections/membership-apply',async c=>{admin(c);const b=await json(c.req.raw);return invoke(c,()=>{if(store.collections.mode()!=='on'){const e=Error('collections_disabled');e.code=e.message;throw e}return store.collections.applyMembership(b?.change,b?.expectedEpochs)})});
  app.get('/admin/collections/:id',c=>invoke(c,()=>{const data=store.collections.detail(c.req.param('id'),{revision:c.req.query('revision')?Number(c.req.query('revision')):null});return {...data,minutesHtml:data.minutesMarkdown===null?null:renderPreview(data.minutesMarkdown)}}));
  app.get('/admin/collections/:id/versions',c=>invoke(c,()=>({versions:store.collections.versions(c.req.param('id'))})));
+ app.get('/admin/collections/:id/minutes-failure',c=>invoke(c,()=>store.collections.minutesFailure(c.req.param('id'))));
  for(const [path,fn] of [['minutes','saveEdit'],['title','rename']])app.put('/admin/collections/:id/'+path,async c=>{admin(c);const b=await json(c.req.raw,path==='minutes'?1100000:8192);return invoke(c,()=>store.collections[fn](c.req.param('id'),b??{}))});
  app.post('/admin/collections/:id/retry',async c=>{admin(c);const b=await json(c.req.raw);return invoke(c,()=>store.collections.retryWork(c.req.param('id'),b??{}))});
  app.delete('/admin/collections/:id',async c=>{admin(c);const b=await json(c.req.raw);return invoke(c,()=>store.collections.remove(c.req.param('id'),b??{}))});
