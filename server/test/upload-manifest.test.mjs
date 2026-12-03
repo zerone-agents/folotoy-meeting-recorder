@@ -11,3 +11,7 @@ test('manifest parser bounds input and rejects nested, extra and malformed data'
  for(const text of ['null','[]','{"endedAt":{}}','{"endedAt":[]}','{"unknown":null}','{"__proto__":null}','{"endedAt":1e999}','{"endedAt":01}','{"endedAt":null,}','{"endedAt":null}{}','{"endedAt":"x}','{'+ ' '.repeat(8192)+'}'])a.throws(()=>parseFinalizeManifest(text),SyntaxError);
  a.deepEqual(parseFinalizeManifest(String.raw`{"reas\u006fn":"us\u0065r"}`),{reason:'user'});
 });
+test('UTC tokens must be decimal integer seconds before numeric conversion',()=>{
+ for(const key of ['recordedAt','endedAt','end\\u0065dAt'])for(const token of ['1796000380.00000001','1796000380.0','1.79600038e9','-0','true','"1796000380"'])a.throws(()=>parseFinalizeManifest('{"'+key+'":'+token+'}'),SyntaxError);
+ a.deepEqual(parseFinalizeManifest(String.raw`{"end\u0065dAt":1796000380,"recordedAt":null}`),{endedAt:1796000380,recordedAt:null});
+});

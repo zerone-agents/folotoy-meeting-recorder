@@ -192,6 +192,7 @@ export class MeetingStore {
       }
       if(!recordingTimeFitsDuration(time,info.durationSeconds))fail('invalid');
     }
+    return Number.isFinite(info?.durationSeconds)&&info.durationSeconds>0&&info.durationSeconds<=1800?Math.round(info.durationSeconds*1000):null;
   }
   finalize(owner,id,manifest,token,validateAudio){
     const {count,bytes,digest,reason}=manifest??{},time=normalizeRecordingTime(manifest);
@@ -209,8 +210,8 @@ export class MeetingStore {
       const h=createHash('sha256');let n=0;
       for(const row of rows){if(hash(row.data)!==row.digest)fail('integrity');h.update(row.data);n+=row.data.length}
       if(n!==bytes||h.digest('hex')!==digest)fail('integrity');
-      this.validateAudioTime(Buffer.concat(rows.map(row=>view(row.data))),time,validateAudio);
-      this.db.prepare("UPDATE meetings SET state='queued',reason=?,chunks=?,bytes=?,digest=?,recorded_at=?,time_trust=?,ended_at=? WHERE id=?").run(reason,count,bytes,digest,recordedAt,timeTrust,endedAt,id);
+      const durationMs=this.validateAudioTime(Buffer.concat(rows.map(row=>view(row.data))),time,validateAudio);
+      this.db.prepare("UPDATE meetings SET state='queued',reason=?,chunks=?,bytes=?,digest=?,recorded_at=?,time_trust=?,ended_at=?,duration_ms=? WHERE id=?").run(reason,count,bytes,digest,recordedAt,timeTrust,endedAt,durationMs,id);
       this.collections.acceptInTx(id);
       return {id:m.id,state:'queued',committed:true,manifest:{count,bytes,digest,reason,recordedAt,timeTrust,endedAt}};
     });
@@ -223,7 +224,7 @@ export class MeetingStore {
         data.length < 1 || data.length > MAX_WHOLE_AUDIO_BYTES ||
         !/^[a-f0-9]{64}$/.test(digest ?? '') || hash(data) !== digest ||
         !['user', 'limit', 'storage', 'interrupted'].includes(reason)) fail('invalid');
-    this.validateAudioTime(data,time,validateAudio);
+    const durationMs=this.validateAudioTime(data,time,validateAudio);
 
     // Keep the same chunk geometry used by older devices and stored receipts.
     const count = Math.ceil(data.length / DEVICE_CHUNK_BYTES);
@@ -276,8 +277,8 @@ export class MeetingStore {
         const part = chunk(seq);
         insert.run(id, seq, hash(part), part);
       }
-      this.db.prepare("UPDATE meetings SET state='queued',reason=?,chunks=?,bytes=?,digest=?,recorded_at=?,time_trust=?,ended_at=? WHERE id=?")
-        .run(reason, count, data.length, digest, recordedAt, timeTrust, endedAt, id);
+      this.db.prepare("UPDATE meetings SET state='queued',reason=?,chunks=?,bytes=?,digest=?,recorded_at=?,time_trust=?,ended_at=?,duration_ms=? WHERE id=?")
+        .run(reason, count, data.length, digest, recordedAt, timeTrust, endedAt, durationMs, id);
       this.collections.acceptInTx(id);
       const saved = this.owned(owner, id);
       const audio = this.checkedAudio(id, saved);

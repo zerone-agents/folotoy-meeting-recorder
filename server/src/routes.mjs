@@ -119,7 +119,8 @@ export function createMeetingRouter(store,{adminToken,adminId='local-admin',rete
   const length = c.req.header('content-length') ?? '';
   const bytes = Number(length);
   const recorded = c.req.header('x-meeting-recorded-at');
-  const ended = version===2 ? c.req.header('x-meeting-ended-at') : undefined;
+  const ended = c.req.header('x-meeting-ended-at');
+  if(version===1&&ended!==undefined)throw new StoreError('invalid');
   if (!/^[1-9][0-9]*$/.test(length) || !Number.isSafeInteger(bytes) ||
       c.req.header('content-type')?.toLowerCase() !== 'application/octet-stream' ||
       (recorded !== undefined && !/^(0|[1-9][0-9]*)$/.test(recorded)) ||
@@ -137,11 +138,13 @@ export function createMeetingRouter(store,{adminToken,adminId='local-admin',rete
  };
  app.put('/meetings/:id/audio',wholeAudio(1));
  app.put('/meetings/:id/audio/v2',wholeAudio(2));
- app.post('/meetings/:id/finalize',async c=>{const body=await json(c.req.raw);return c.json(store.finalize(device(c),c.req.param('id'),body,c.get('principal').token,validateUploadedAudio))});
- app.post('/meetings/:id/finalize/v2',async c=>{
+ const finalize=version=>async c=>{
   let body;try{body=parseFinalizeManifest((await bounded(c.req.raw,8192)).toString('utf8'))}catch(e){if(e instanceof SyntaxError)throw new StoreError('invalid');throw e}
+  if(version===1&&body.endedAt!==undefined&&body.endedAt!==null)throw new StoreError('invalid');
   return c.json(store.finalize(device(c),c.req.param('id'),body,c.get('principal').token,validateUploadedAudio));
- });
+ };
+ app.post('/meetings/:id/finalize',finalize(1));
+ app.post('/meetings/:id/finalize/v2',finalize(2));
  app.post('/meetings/:id/cancel',c=>c.json(store.cancel(device(c),c.req.param('id'),c.get('principal').token,validateUploadedAudio)));
  return app;
 }

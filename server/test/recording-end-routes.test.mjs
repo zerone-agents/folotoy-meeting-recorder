@@ -44,3 +44,28 @@ test('v2 preserves device authorization, aborts, and old null-end compatibility'
  const noEnd={...manifest};delete noEnd.endedAt;a.equal((await call('/meetings/parts/finalize/v2',{method:'POST',body:JSON.stringify(noEnd)})).status,200);a.equal(store.list('d','parts').manifest.endedAt,null);
  a.equal((await call('/meetings/wrong-version/audio/v2',{method:'PUT',headers:{...headers,'x-meeting-protocol-version':'2'},body:audio})).status,400);
 });
+test('v1 transports reject known end and duplicate time keys without committing',async t=>{
+ const {call,audio,manifest,headers,chunks,store}=fixture(t);await chunks('legacy-parts');
+ for(const body of [JSON.stringify(manifest),JSON.stringify({...manifest,endedAt:null}).replace(/}$/,String.raw`,"end\u0065dAt":null}`),JSON.stringify({...manifest,endedAt:null}).replace(/}$/,String.raw`,"recorded\u0041t":1796000000}`)]){
+  a.equal((await call('/meetings/legacy-parts/finalize',{method:'POST',body})).status,400);a.equal(store.list('d','legacy-parts').committed,false);
+ }
+ a.equal((await call('/meetings/legacy-whole/audio',{method:'PUT',headers,body:audio})).status,400);
+ a.equal(store.db.prepare("SELECT count(*) n FROM meetings WHERE id='legacy-whole'").get().n,0);
+ const r=await call('/meetings/legacy-parts/finalize',{method:'POST',body:JSON.stringify({...manifest,endedAt:null})});a.equal(r.status,200);a.equal((await r.json()).manifest.endedAt,null);
+});
+test('first upload confirmation persists validated duration before any worker runs',async t=>{
+ const {call,audio,manifest,headers,chunks,store}=fixture(t);
+ await call('/meetings/whole/audio/v2',{method:'PUT',headers,body:audio});await chunks('parts');await call('/meetings/parts/finalize/v2',{method:'POST',body:JSON.stringify(manifest)});
+ for(const id of ['whole','parts']){
+  a.equal(store.adminGet(id).state,'queued');a.equal(store.adminGet(id).duration_ms,22000);
+  const member=store.collections.detail(store.collections.forRecording(id).id).members[0];a.equal(member.durationSeconds,22);a.deepEqual(member.interval,{start:S,end:S+380,source:'device'});
+  const result=await (await call('/admin/meetings/'+id+'/result',{headers:{authorization:`Bearer ${admin}`}})).json();a.deepEqual(result.recordingTime.interval,member.interval);a.equal(result.recordingTime.durationSeconds,22);
+ }
+});
+test('v2 rejects fractional seconds before binary64 rounding',async t=>{
+ const {call,manifest,chunks,store}=fixture(t);await chunks('parts');
+ for(const key of ['recordedAt','endedAt']){
+  const body=JSON.stringify(manifest).replace('"'+key+'":'+manifest[key],'"'+key+'":'+manifest[key]+'.00000001');
+  a.equal((await call('/meetings/parts/finalize/v2',{method:'POST',body})).status,400);a.equal(store.list('d','parts').committed,false);
+ }
+});
