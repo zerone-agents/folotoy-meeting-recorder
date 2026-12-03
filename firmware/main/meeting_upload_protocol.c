@@ -10,6 +10,12 @@ static const char *TAG="upload_protocol";
 static void hex32(const uint8_t hash[32],char out[65]){
  static const char h[]="0123456789abcdef";for(unsigned i=0;i<32;i++){out[i*2]=h[hash[i]>>4];out[i*2+1]=h[hash[i]&15];}out[64]='\0';
 }
+/* request() only yields authenticated, protocol-v1 HTTP responses. A normal
+ * ownership 404 or a proxy HTML page must not masquerade as a missing route. */
+static bool missing_commit_route(int status,const char *body,size_t length){
+ static const char missing[]="404 Not Found";
+ return status==404&&length==sizeof(missing)-1&&!memcmp(body,missing,sizeof(missing)-1);
+}
 static bool same_manifest(const meeting_manifest *a,const meeting_manifest *b){return meeting_receipt_matches(a,b,true);}
 /* Volatile optimisation: only consecutive acknowledged blocks are skipped.
  * The hint is bound to meeting ID and whole digest. Finalize still validates
@@ -34,7 +40,8 @@ meeting_upload_result meeting_upload_run(FILE *source,const meeting_snapshot *sn
  if(!source||!snapshot||!manifest||!t||!t->request||!t->cancelled)return MEETING_UPLOAD_FAILED;
  if(t->cancelled(t->ctx))return MEETING_UPLOAD_PAUSED;
  meeting_manifest check;
- if(!meeting_upload_manifest_cancel(source,snapshot,manifest->recorded_at_present,manifest->recorded_at,manifest->time_trust,&check,t->cancelled,t->ctx)||!same_manifest(manifest,&check)){ESP_LOGW(TAG,"manifest verification failed");return t->cancelled(t->ctx)?MEETING_UPLOAD_PAUSED:MEETING_UPLOAD_FAILED;}
+ const meeting_recording_time time={.recorded_at_present=manifest->recorded_at_present,.recorded_at=manifest->recorded_at,.time_trust=manifest->time_trust,.ended_at_present=manifest->ended_at_present,.ended_at=manifest->ended_at};
+ if(!meeting_upload_manifest_cancel(source,snapshot,&time,&check,t->cancelled,t->ctx)||!same_manifest(manifest,&check)){ESP_LOGW(TAG,"manifest verification failed");return t->cancelled(t->ctx)?MEETING_UPLOAD_PAUSED:MEETING_UPLOAD_FAILED;}
  return meeting_upload_run_prevalidated(source,snapshot,manifest,t);
 }
 meeting_upload_result meeting_upload_run_prevalidated(FILE *source,const meeting_snapshot *snapshot,
@@ -99,14 +106,17 @@ window_ready:
  if(t->cancelled(t->ctx))return MEETING_UPLOAD_PAUSED;
  static const char *reasons[]={"user","limit","storage","interrupted"},*trusts[]={"uncalibrated","unverified","trusted"};
  if(manifest->reason>3||manifest->time_trust>2)return MEETING_UPLOAD_FAILED;
- char time[24],body[320],whole[65];hex32(manifest->digest,whole);
+ char time[24],ended[24],body[352],whole[65];hex32(manifest->digest,whole);
  if(manifest->recorded_at_present)n=snprintf(time,sizeof(time),"%" PRId64,manifest->recorded_at);else n=snprintf(time,sizeof(time),"null");
  if(n<0||(size_t)n>=sizeof(time))return MEETING_UPLOAD_FAILED;
- n=snprintf(body,sizeof(body),"{\"count\":%" PRIu32 ",\"bytes\":%" PRIu64 ",\"digest\":\"%s\",\"reason\":\"%s\",\"recordedAt\":%s,\"timeTrust\":\"%s\"}",manifest->count,manifest->bytes,whole,reasons[manifest->reason],time,trusts[manifest->time_trust]);
+ if(manifest->ended_at_present)n=snprintf(ended,sizeof(ended),"%" PRId64,manifest->ended_at);else n=snprintf(ended,sizeof(ended),"null");
+ if(n<0||(size_t)n>=sizeof(ended))return MEETING_UPLOAD_FAILED;
+ n=snprintf(body,sizeof(body),"{\"count\":%" PRIu32 ",\"bytes\":%" PRIu64 ",\"digest\":\"%s\",\"reason\":\"%s\",\"recordedAt\":%s,\"timeTrust\":\"%s\",\"endedAt\":%s}",manifest->count,manifest->bytes,whole,reasons[manifest->reason],time,trusts[manifest->time_trust],ended);
  if(n<0||(size_t)n>=sizeof(body))return MEETING_UPLOAD_FAILED;
- int body_len=n;n=snprintf(path,sizeof(path),"/meeting-service/meetings/%s/finalize",manifest->id);if(n<0||(size_t)n>=sizeof(path))return MEETING_UPLOAD_FAILED;
+ int body_len=n;n=snprintf(path,sizeof(path),"/meeting-service/meetings/%s/finalize%s",manifest->id,manifest->ended_at_present?"/v2":"");if(n<0||(size_t)n>=sizeof(path))return MEETING_UPLOAD_FAILED;
  if(!t->request(t->ctx,"POST",path,"application/json",NULL,(const uint8_t*)body,(size_t)body_len,&status,response,sizeof(io_buffer)-1,&response_len)){ESP_LOGW(TAG,"finalize request failed");return t->cancelled(t->ctx)?MEETING_UPLOAD_PAUSED:MEETING_UPLOAD_FAILED;}
  if(response_len>sizeof(io_buffer)-1)return MEETING_UPLOAD_FAILED;
+ if(manifest->ended_at_present&&missing_commit_route(status,response,response_len))return MEETING_UPLOAD_UNSUPPORTED;
  if(meeting_receipt_json_matches(response,response_len,status,manifest)){hint_clear(manifest);return MEETING_UPLOAD_CONFIRMED;}
  if(status==409)hint_clear(manifest);
  if(!meeting_receipt_json_integrity_error(response,response_len,status)){ESP_LOGW(TAG,"finalize receipt mismatch, status %d",status);return MEETING_UPLOAD_FAILED;}
@@ -127,9 +137,11 @@ window_ready:
   if(status!=200&&status!=201)return MEETING_UPLOAD_FAILED;
  }
  if(t->cancelled(t->ctx))return MEETING_UPLOAD_PAUSED;
- n=snprintf(path,sizeof(path),"/meeting-service/meetings/%s/finalize",manifest->id);
+ n=snprintf(path,sizeof(path),"/meeting-service/meetings/%s/finalize%s",manifest->id,manifest->ended_at_present?"/v2":"");
  if(n<0||(size_t)n>=sizeof(path))return MEETING_UPLOAD_FAILED;
  if(!t->request(t->ctx,"POST",path,"application/json",NULL,(const uint8_t*)body,(size_t)body_len,&status,response,sizeof(io_buffer)-1,&response_len))
   return t->cancelled(t->ctx)?MEETING_UPLOAD_PAUSED:MEETING_UPLOAD_FAILED;
+ if(response_len>sizeof(io_buffer)-1)return MEETING_UPLOAD_FAILED;
+ if(manifest->ended_at_present&&missing_commit_route(status,response,response_len))return MEETING_UPLOAD_UNSUPPORTED;
  return meeting_receipt_json_matches(response,response_len,status,manifest)?MEETING_UPLOAD_CONFIRMED:MEETING_UPLOAD_FAILED;
 }

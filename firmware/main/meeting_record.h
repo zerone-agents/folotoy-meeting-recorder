@@ -11,6 +11,8 @@ typedef struct {
     bool recorded_at_present;
     int64_t recorded_at;
     uint8_t time_trust; /* 0 uncalibrated, 2 trusted */
+    bool ended_at_present;
+    int64_t ended_at;
 } meeting_record;
 #define MEETING_RECORD_LEGACY_SIZE 32u
 #define MEETING_RECORD_SIZE 48u

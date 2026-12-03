@@ -273,14 +273,16 @@ static bool time_valid(void *ctx)
     xSemaphoreGive(s_clock_lock);return ok;
 }
 bool meeting_network_trusted_time(int64_t *epoch_seconds)
+{uint64_t mono;return meeting_network_trusted_time_anchor(epoch_seconds,&mono);}
+bool meeting_network_trusted_time_anchor(int64_t *epoch_seconds,uint64_t *monotonic_ms)
 {
-    if(!epoch_seconds||!s_lifecycle_lock||xSemaphoreTake(s_lifecycle_lock,portMAX_DELAY)!=pdTRUE)return false;
+    if(!epoch_seconds||!monotonic_ms||!s_lifecycle_lock||xSemaphoreTake(s_lifecycle_lock,portMAX_DELAY)!=pdTRUE)return false;
     bool ok=false;
     if(meeting_network_enabled()&&!atomic_load(&s_stop_requested)&&s_clock_lock&&
        xSemaphoreTake(s_clock_lock,portMAX_DELAY)==pdTRUE){
         int64_t mono=esp_timer_get_time(),wall=(int64_t)time(NULL);
         ok=mono>=0&&meeting_clock_valid(&s_clock,wall,(uint64_t)mono/1000);
-        if(ok)*epoch_seconds=wall;
+        if(ok){*epoch_seconds=wall;*monotonic_ms=(uint64_t)mono/1000;}
         xSemaphoreGive(s_clock_lock);
     }
     xSemaphoreGive(s_lifecycle_lock);return ok;
@@ -329,6 +331,7 @@ static void finish_continuation(upload_continuation pending,meeting_upload_resul
     meeting_network_state state=MEETING_NETWORK_IDLE;
     if(!meeting_sta_has_ip())state=MEETING_NETWORK_CONNECTING;
     else if(!time_valid(NULL))state=MEETING_NETWORK_CLOCK_REQUIRED;
+    else if(result==MEETING_UPLOAD_UNSUPPORTED)state=MEETING_NETWORK_UPGRADE_REQUIRED;
     else if(result!=MEETING_UPLOAD_CONFIRMED)state=MEETING_NETWORK_RETRY;
     continuation_lock();
     if(!atomic_load(&s_stop_requested)&&atomic_load(&s_continuation_phase)==MEETING_CONTINUATION_UPLOADING&&
@@ -464,6 +467,7 @@ static void task(void *arg)
         if(atomic_load(&s_stop_requested))break;
         if(!meeting_sta_has_ip())atomic_store(&s_state,MEETING_NETWORK_CONNECTING);
         else if(!time_valid(NULL))atomic_store(&s_state,MEETING_NETWORK_CLOCK_REQUIRED);
+        else if(result.upgrade_required)atomic_store(&s_state,MEETING_NETWORK_UPGRADE_REQUIRED);
         else if(result.failed||deleted.failed)atomic_store(&s_state,MEETING_NETWORK_RETRY);
         else atomic_store(&s_state,MEETING_NETWORK_IDLE);
         (void)ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(result.paused?5000:meeting_sta_has_ip()?60000:RETRY_MS));

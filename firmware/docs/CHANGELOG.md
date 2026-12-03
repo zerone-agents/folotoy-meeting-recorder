@@ -10,6 +10,14 @@
 > with `CHANGELOG.zh_CN.md`. The entries currently under `Unreleased` are pending
 > review for the next release; they are not a finalized release history.
 
+## Meeting Recorder Firmware 0.1.3 — 2026-12-03
+
+- Record the actual session end when saving, including pauses while keeping effective audio duration separate from the overall session span.
+- Use the actual interval with server v0.1.22 so consecutive recordings after a long pause can join one collection; cumulative minutes and historical revisions retain their corresponding spans.
+- Validate recording times in upload confirmations. Keep local recordings when the server needs an upgrade; legacy recordings and interrupted recordings without a verified end retain an unknown end time.
+- Upgrade the server before the firmware. Preserve data with a verified application-only update at `0x10000`; the full image at `0x0` can overwrite settings. New metadata is not guaranteed to work with older firmware.
+- Device acceptance covered a 556.773-second pause, an 11-second gap, automatic grouping, confirmed cleanup, and 54.20 seconds of audio over a 621-second session. The tested development build shares the released firmware source; the CI release binary is rebuilt separately. This round did not repeat 30-minute continuation, power-loss recovery, or cockpit delivery tests.
+
 ## Unreleased
 
 - Added the supplied 80-byte CW2017 profile for the specified 520 mAh cell, including content/update-flag checks, verified writes, the required restart sequence, and bounded SOC-readiness polling.

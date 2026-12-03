@@ -7,22 +7,25 @@ static bool valid(const meeting_record *v){
  if(!v||!v->file_id||v->end_intent>4)return false;
  unsigned any=0;for(unsigned i=0;i<16;i++)any|=v->meeting_id[i];
  if(!any)return false;
+ if(!v->ended_at_present&&v->ended_at!=0)return false;
+ if(v->ended_at_present&&(!v->recorded_at_present||!v->end_intent||v->ended_at<v->recorded_at||v->ended_at>4102444800LL))return false;
  if(!v->recorded_at_present)return v->time_trust==0&&v->recorded_at==0;
  return v->time_trust==2&&v->recorded_at>=1735689600LL&&v->recorded_at<=4102444800LL;
 }
 bool meeting_record_encode(const meeting_record *v,uint8_t out[MEETING_RECORD_SIZE]){
  if(!out||!valid(v))return false;
- memset(out,0,MEETING_RECORD_SIZE);memcpy(out,"MR02",4);put32(out+4,v->file_id);memcpy(out+8,v->meeting_id,16);out[24]=v->end_intent;out[25]=v->time_trust;
- uint64_t epoch=(uint64_t)v->recorded_at;for(unsigned i=0;i<8;i++)out[28+i]=(uint8_t)(epoch>>(8*i));put32(out+44,checksum(out,44));return true;
+ memset(out,0,MEETING_RECORD_SIZE);memcpy(out,"MR03",4);put32(out+4,v->file_id);memcpy(out+8,v->meeting_id,16);out[24]=v->end_intent;out[25]=v->time_trust;
+ uint64_t epoch=(uint64_t)v->recorded_at;for(unsigned i=0;i<8;i++)out[28+i]=(uint8_t)(epoch>>(8*i));epoch=(uint64_t)v->ended_at;for(unsigned i=0;i<8;i++)out[36+i]=(uint8_t)(epoch>>(8*i));put32(out+44,checksum(out,44));return true;
 }
 bool meeting_record_decode(const uint8_t *in,size_t len,meeting_record *v){
  if(!in||!v)return false;
  meeting_record tmp={0};
  if(len==MEETING_RECORD_LEGACY_SIZE&&!memcmp(in,"MR01",4)){
   if(in[25]||in[26]||in[27]||get32(in+28)!=checksum(in,28))return false;
- }else if(len==MEETING_RECORD_SIZE&&!memcmp(in,"MR02",4)){
+ }else if(len==MEETING_RECORD_SIZE&&(!memcmp(in,"MR02",4)||!memcmp(in,"MR03",4))){
   if(in[26]||in[27]||get32(in+44)!=checksum(in,44))return false;
-  for(unsigned i=36;i<44;i++)if(in[i])return false;
+  if(!memcmp(in,"MR02",4)){for(unsigned i=36;i<44;i++)if(in[i])return false;}
+  else{uint64_t end=0;for(unsigned i=0;i<8;i++)end|=(uint64_t)in[36+i]<<(8*i);if(end>4102444800ULL)return false;tmp.ended_at=(int64_t)end;tmp.ended_at_present=end!=0;}
   uint64_t epoch=0;for(unsigned i=0;i<8;i++)epoch|=(uint64_t)in[28+i]<<(8*i);
   if(epoch>4102444800ULL)return false;
   tmp.recorded_at=(int64_t)epoch;tmp.recorded_at_present=epoch!=0;tmp.time_trust=in[25];

@@ -6,7 +6,7 @@
 #include "esp_err.h"
 #include <stdbool.h>
 typedef enum { MEETING_NETWORK_OFF, MEETING_NETWORK_CONNECTING, MEETING_NETWORK_CLOCK_REQUIRED,
-               MEETING_NETWORK_SYNCING, MEETING_NETWORK_IDLE, MEETING_NETWORK_RETRY, MEETING_NETWORK_STOPPING } meeting_network_state;
+               MEETING_NETWORK_SYNCING, MEETING_NETWORK_IDLE, MEETING_NETWORK_RETRY, MEETING_NETWORK_UPGRADE_REQUIRED, MEETING_NETWORK_STOPPING } meeting_network_state;
 
 /* Task-only, single invocation serialized with the core's legacy Wi-Fi
  * switching (including its pending state), after the coordinator has
@@ -21,6 +21,8 @@ esp_err_t meeting_network_activate_restored(const meeting_config *config,const m
 bool meeting_network_enabled(void);
 /* A timestamp is trusted only while this boot's validated clock remains valid. */
 bool meeting_network_trusted_time(int64_t *epoch_seconds);
+/* Capture both anchor values under the same clock/lifecycle locks. */
+bool meeting_network_trusted_time_anchor(int64_t *epoch_seconds,uint64_t *monotonic_ms);
 typedef enum { MEETING_CLOCK_OFF, MEETING_CLOCK_CHECKING, MEETING_CLOCK_TRUSTED } meeting_clock_view;
 /* Nonblocking UI snapshot; UTC offset is set only for a trusted clock. */
 meeting_clock_view meeting_network_clock_view(int16_t *timezone_minutes);

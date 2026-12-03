@@ -9,5 +9,5 @@ typedef struct {
  void *network_ctx;
 } meeting_online_config;
 meeting_upload_result meeting_online_session(FILE *source,const meeting_snapshot *snapshot,
-                                              bool has_time,int64_t recorded_at,uint8_t time_trust,
+                                              const meeting_recording_time *time,
                                               const meeting_online_config *config, meeting_manifest *confirmed);

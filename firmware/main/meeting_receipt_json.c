@@ -23,13 +23,40 @@ static bool no_nul_escape(const char *s,size_t n)
     }
     return true;
 }
+/* cJSON stores numbers as doubles: a fractional UTC token can round to an
+ * integer before number() sees it. Check the original time lexemes as well.
+ * The enclosing JSON has already been parsed, so strings/escaped key names
+ * can be walked without retaining a second copy of the receipt tree. */
+static bool exact_time_tokens(const char *json,size_t length)
+{
+    for(size_t i=0;i<length;){
+        if(json[i]!='"'){i++;continue;}
+        size_t start=i++;
+        while(i<length){if(json[i]=='\\'){i+=2;continue;}if(json[i++]=='"')break;}
+        size_t after=i;
+        while(after<length&&strchr(" \t\r\n",json[after]))after++;
+        if(after==length||json[after]!=':')continue;
+        cJSON *key=cJSON_ParseWithLengthOpts(json+start,i-start,NULL,0);
+        if(!key)return false;
+        bool is_time=cJSON_IsString(key)&&(!strcmp(key->valuestring,"recordedAt")||!strcmp(key->valuestring,"endedAt"));
+        cJSON_Delete(key);if(!is_time)continue;
+        size_t value=after+1;
+        while(value<length&&strchr(" \t\r\n",json[value]))value++;
+        size_t end=value;
+        while(end<length&&!strchr(",} \t\r\n",json[end]))end++;
+        if(end-value==4&&!memcmp(json+value,"null",4))continue;
+        if(value==end||json[value]<'0'||json[value]>'9'||(json[value]=='0'&&end-value!=1))return false;
+        for(size_t j=value;j<end;j++)if(json[j]<'0'||json[j]>'9')return false;
+    }
+    return true;
+}
 bool meeting_receipt_json_matches(const char *json,size_t length,int status,const meeting_manifest *expected)
 {
     if(!json||!expected||status!=200||length==0||length>4096||!no_nul_escape(json,length))return false;
     const char *end=NULL;cJSON *root=cJSON_ParseWithLengthOpts(json,length,&end,0);bool ok=false;
     if(!root||!end)goto done;
     while(end<json+length&&(*end==' '||*end=='\t'||*end=='\r'||*end=='\n'))end++;
-    if(end!=json+length||!cJSON_IsObject(root))goto done;
+    if(end!=json+length||!cJSON_IsObject(root)||!exact_time_tokens(json,length))goto done;
     const cJSON *id=unique(root,"id"),*committed=unique(root,"committed"),*m=unique(root,"manifest");
     if(!cJSON_IsString(id)||strlen(id->valuestring)!=36||!cJSON_IsTrue(committed)||!cJSON_IsObject(m))goto done;
     const cJSON *count=unique(m,"count"),*bytes=unique(m,"bytes"),*digest=unique(m,"digest"),*reason=unique(m,"reason"),*time=unique(m,"recordedAt"),*trust=unique(m,"timeTrust");
@@ -43,6 +70,10 @@ bool meeting_receipt_json_matches(const char *json,size_t length,int status,cons
     if(!cJSON_IsString(reason))goto done;
     const char *reasons[]={"user","limit","storage","interrupted"};unsigned i;for(i=0;i<4;i++)if(!strcmp(reason->valuestring,reasons[i]))break;if(i==4)goto done;v.reason=(uint8_t)i;
     if(cJSON_IsNull(time))v.recorded_at_present=false;else{if(!number(time,946684800,4102444800.0,&n))goto done;v.recorded_at_present=true;v.recorded_at=(int64_t)n;}
+    const cJSON *ended=unique(m,"endedAt");
+    /* An absent optional field is legacy; a duplicate decoded key is invalid. */
+    if(!ended&&cJSON_GetObjectItemCaseSensitive(m,"endedAt"))goto done;
+    if(ended&&!cJSON_IsNull(ended)){if(!number(ended,946684800,4102444800.0,&n))goto done;v.ended_at_present=true;v.ended_at=(int64_t)n;}
     if(!cJSON_IsString(trust))goto done;
     const char *trusts[]={"uncalibrated","unverified","trusted"};for(i=0;i<3;i++)if(!strcmp(trust->valuestring,trusts[i]))break;if(i==3)goto done;v.time_trust=(uint8_t)i;
     ok=meeting_receipt_matches(expected,&v,true);

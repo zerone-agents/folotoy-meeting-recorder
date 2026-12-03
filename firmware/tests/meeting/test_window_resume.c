@@ -9,8 +9,8 @@ static unsigned put_count[3];
 static int lose_reply,simulate_server_loss;
 static unsigned events;static uint32_t last_next;
 static void progress(void *ctx,uint32_t next){(void)ctx;events++;last_next=next;}
-bool meeting_upload_manifest_cancel(FILE *f,const meeting_snapshot *s,bool ht,int64_t rt,uint8_t trust,meeting_manifest *out,meeting_cancel_fn cancel,void *ctx)
-{(void)f;(void)s;(void)ht;(void)rt;(void)trust;if(cancel(ctx))return false;*out=expected;return true;}
+bool meeting_upload_manifest_cancel(FILE *f,const meeting_snapshot *s,const meeting_recording_time *time,meeting_manifest *out,meeting_cancel_fn cancel,void *ctx)
+{(void)f;(void)s;(void)time;if(cancel(ctx))return false;*out=expected;return true;}
 bool meeting_upload_chunk(FILE *f,const meeting_snapshot *s,uint32_t seq,uint8_t *buf,size_t cap,size_t *len,uint8_t hash[32])
 {(void)f;(void)s;assert(seq<3 && cap>=3);memcpy(buf,"abc",3);memset(hash,(int)seq+1,32);*len=3;return true;}
 bool meeting_chunk_window_json_parse(const char *j,size_t n,int status,const char *id,uint32_t first,meeting_remote_chunk entries[16])

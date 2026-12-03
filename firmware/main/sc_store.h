@@ -16,6 +16,7 @@
 #include "sc_proto.h"
 #include "meeting_scr1_file.h"
 #include "meeting_snapshot.h"
+#include "meeting_recording_time.h"
 #include "meeting_receipt.h"
 #include "meeting_cleanup.h"
 #include "meeting_upload_protocol.h"
@@ -58,11 +59,14 @@ void sc_store_usage(uint32_t *total_kb, uint32_t *free_kb);
 esp_err_t sc_store_begin(uint32_t file_id, uint32_t start_time);
 esp_err_t sc_store_begin_timed(uint32_t file_id, uint32_t start_time, int64_t trusted_epoch);
 bool sc_store_record_time(uint32_t file_id, bool *present, int64_t *epoch, uint8_t *trust);
+/* Requires the pinned source and a successfully validated snapshot. */
+bool sc_store_record_timing(uint32_t file_id,const meeting_snapshot *snapshot,meeting_recording_time *out);
 esp_err_t sc_store_append(const uint8_t *frame, uint8_t len);
 // 把已写入的帧落盘(暂停时调用,断电不丢暂停前的录音)。
 esp_err_t sc_store_sync(void);
-// 结束当前录音并落盘头部。
+// 结束当前录音并持久封口；不重写音频头。
 esp_err_t sc_store_end(uint32_t end_time, uint8_t end_intent);
+esp_err_t sc_store_end_timed(uint32_t end_time,uint8_t end_intent,const meeting_recording_time *time);
 uint32_t sc_store_live_id(void);       // 0 = 无
 uint32_t sc_store_live_frames(void);
 
@@ -120,5 +124,5 @@ typedef enum { SC_CONFIRMATION_ABSENT, SC_CONFIRMATION_PRESENT, SC_CONFIRMATION_
 /* Validates and re-commits an existing receipt against the pinned immutable
  * source. A malformed or conflicting record is an error, never absence. */
 sc_confirmation_status sc_store_check_confirmation(FILE *file, const meeting_snapshot *snapshot,
-                                                     bool has_time, int64_t recorded_at, uint8_t time_trust,
+                                                     const meeting_recording_time *time,
                                                      meeting_cancel_fn cancelled, void *ctx);

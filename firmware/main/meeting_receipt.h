@@ -12,5 +12,7 @@ typedef struct {
     bool recorded_at_present;
     int64_t recorded_at;
     uint8_t time_trust; /* 0 uncalibrated, 1 unverified, 2 trusted */
+    bool ended_at_present;
+    int64_t ended_at;
 } meeting_manifest;
 bool meeting_receipt_matches(const meeting_manifest *expected, const meeting_manifest *received, bool committed);

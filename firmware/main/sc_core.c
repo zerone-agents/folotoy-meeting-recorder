@@ -20,6 +20,7 @@
 #include "sc_xfer.h"
 #include "meeting_runtime.h"
 #include "meeting_network.h"
+#include "meeting_record_timing.h"
 #include "meeting_sta.h"
 #include "meeting_idle_coordinator.h"
 #include "meeting_record_preempt_async.h"
@@ -123,6 +124,8 @@ static sc_session_t s_session;
 static bool s_keep_session;         // 1A05 之后会话要跨越 BLE 断开留给 Wi-Fi 使用
 static uint8_t s_rec_status = SC_REC_STOPPED;
 static uint32_t s_rec_file;
+static uint64_t s_rec_generation;
+static meeting_record_timing s_rec_timing;
 static enum { RECORD_START_NONE, RECORD_START_PENDING, RECORD_START_RETRY_OFFLINE } s_record_pending;
 static bool s_management_legacy_stopped;
 static meeting_record_preempt_async s_management_preempt;
@@ -511,12 +514,18 @@ static bool record_start_owned(int64_t deadline)
             toast("Metadata error - cannot record");
             return false;
         }
-        int64_t capture_time=0;
-        bool trusted=meeting_network_trusted_time(&capture_time);
+        int64_t capture_time=0;uint64_t capture_mono=(uint64_t)now_ms();
+        bool trusted=meeting_network_trusted_time_anchor(&capture_time,&capture_mono);
         uint32_t start_time=trusted?(uint32_t)capture_time:now_s();
         if (sc_store_begin_timed(id,start_time,trusted?capture_time:0) != ESP_OK) {
             toast("Cannot create file");
             return false;
+        }
+        s_rec_file=sc_store_live_id();
+        if(++s_rec_generation==0)++s_rec_generation;
+        if(!meeting_record_timing_begin(&s_rec_timing,s_rec_file,s_rec_generation,trusted,capture_time,capture_mono)){
+            if(sc_store_end(now_s(),4)!=ESP_OK)s_last_save_failed=true;
+            toast("Mic unavailable");return false;
         }
         if (!sc_audio_reset_capture_fault()) {
             if (sc_store_end(now_s(), 4) != ESP_OK) s_last_save_failed = true;
@@ -533,6 +542,7 @@ static bool record_start_owned(int64_t deadline)
         toast("Mic unavailable");
         return false;
     }
+    (void)meeting_record_timing_resume(&s_rec_timing,s_rec_file,s_rec_generation);
     lock();
     s_rec_status = SC_REC_RECORDING;
     unlock();
@@ -633,6 +643,10 @@ static bool record_stop(uint8_t end_intent)
 {
     if (s_rec_status == SC_REC_STOPPED) return true;
     if(!sc_audio_stop()){toast("Mic stop pending");return false;}
+    meeting_recording_time stopped_time;
+    if(!meeting_record_timing_freeze(&s_rec_timing,s_rec_file,s_rec_generation,(uint64_t)now_ms(),&stopped_time)){
+        toast("Save failed - retained");return false;
+    }
     if(!writer_drain()){toast("Storage write pending");return false;}
     // A capture fault still marks the saved segment incomplete. Reaching the
     // frame limit can arm a new segment after confirmation of that saved audio.
@@ -642,7 +656,7 @@ static bool record_stop(uint8_t end_intent)
         ESP_LOGW(TAG,"Audio incomplete: queue_lost=%u capture_fault=%d",meeting_frame_barrier_lost(&s_frame_barrier),sc_audio_capture_fault());
         end_intent=4;
     }
-    esp_err_t save_result = sc_store_end(now_s(), end_intent);
+    esp_err_t save_result = sc_store_end_timed(now_s(), end_intent,&stopped_time);
     s_last_save_failed = save_result != ESP_OK;
     if (s_last_save_failed) toast("Save failed - retained");
     else if(s_last_save_incomplete)toast("Incomplete audio saved");

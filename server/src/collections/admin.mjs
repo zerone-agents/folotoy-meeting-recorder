@@ -1,3 +1,4 @@
+import {recordingInterval} from '../recording-time.mjs';
 import {collectionSnapshotInTx} from './shares.mjs';import {renderMinutesMarkdown} from '../markdown-minutes.mjs';import {formatCollectionTranscript} from '../collection-transcript-format.mjs';import {formatTranscript} from '../transcript-format.mjs';import {expireRecordings,databaseNow,invalidateRecordingsInTx} from '../recording-lifecycle.mjs';
 const fail=code=>{const e=Error(code);e.code=code;throw e};
 const title=c=>c.title_override??c.machine_title??null;
@@ -25,7 +26,7 @@ export function collectionPage(cs,{page=1,pageSize=20,search='',state='all',utcO
  const total=results.length,totalPages=Math.ceil(total/pageSize),actualPage=Math.min(page,Math.max(1,totalPages));return {meetings:results.slice((actualPage-1)*pageSize,actualPage*pageSize),total,totalPages,page:actualPage,pageSize};
  });
 }
-export function collectionDetail(cs,id,{revision=null}={}){return cs.store.tx(()=>{const c=cs.get(id);if(c.lifecycle!=='active')fail('not_found');const sources=cs.members(id),members=sources.map(m=>({id:m.id,ordinal:m.ordinal,recorded_at:m.recorded_at,time_trust:m.time_trust,durationSeconds:m.duration_ms===null?null:m.duration_ms/1000,state:m.state,reason:m.reason,retentionStartedAt:m.retention_started_at,retentionBasis:m.retention_basis,expiresAt:cs.store.retentionSeconds&&m.retention_started_at!==null?m.retention_started_at+cs.store.retentionSeconds:null}));
+export function collectionDetail(cs,id,{revision=null}={}){return cs.store.tx(()=>{const c=cs.get(id);if(c.lifecycle!=='active')fail('not_found');const sources=cs.members(id),members=sources.map(m=>({id:m.id,ordinal:m.ordinal,recorded_at:m.recorded_at,endedAt:m.ended_at??null,interval:recordingInterval(m),time_trust:m.time_trust,durationSeconds:m.duration_ms===null?null:m.duration_ms/1000,state:m.state,reason:m.reason,retentionStartedAt:m.retention_started_at,retentionBasis:m.retention_basis,expiresAt:cs.store.retentionSeconds&&m.retention_started_at!==null?m.retention_started_at+cs.store.retentionSeconds:null}));
  const versions=collectionVersionsInTx(cs,id),olderEditedVersions=versions.filter(v=>v.state==='valid'&&v.edited&&v.revision<c.latest_revision).map(({revision,coveredCount,editRevision})=>({revision,coveredCount,editRevision}));
  const job=cs.db.prepare('SELECT state,attempts,last_error AS lastError FROM collection_jobs WHERE collection_id=?').get(id)??null;
  const latestCovered=c.latest_revision===null?0:(cs.db.prepare("SELECT covered_count FROM collection_revisions WHERE collection_id=? AND revision=? AND state='valid'").get(id,c.latest_revision)?.covered_count??0);

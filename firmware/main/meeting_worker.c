@@ -1,10 +1,7 @@
 #include "meeting_worker.h"
 #include "meeting_runtime.h"
 #include "sc_store.h"
-#include "esp_log.h"
 #include "meeting_upload_activity.h"
-
-static const char *TAG = "meeting_worker";
 
 static bool config_valid(const meeting_online_config *config)
 {
@@ -19,18 +16,10 @@ static bool upload_ready(const meeting_online_config *config)
 
 static meeting_upload_result upload_recording(const meeting_online_config *config, uint32_t id)
 {
-    bool has_time;
-    int64_t recorded_at;
-    uint8_t trust;
-    if (!sc_store_record_time(id, &has_time, &recorded_at, &trust)) {
-        ESP_LOGW(TAG, "file %lu: recording metadata unavailable; retained for maintenance", (unsigned long)id);
-        return MEETING_UPLOAD_FAILED;
-    }
-
     meeting_online_config observed = *config;
     uint64_t generation = meeting_upload_activity_begin();
     observed.https.activity_generation = generation;
-    meeting_upload_result status = meeting_runtime_upload(id, has_time, recorded_at, trust, &observed);
+    meeting_upload_result status = meeting_runtime_upload(id, &observed);
     meeting_upload_activity_finish(generation, status == MEETING_UPLOAD_CONFIRMED ? MEETING_ACTIVITY_CONFIRMED :
         status == MEETING_UPLOAD_PAUSED ? MEETING_ACTIVITY_PAUSED : MEETING_ACTIVITY_FAILED);
     /* Runtime confirms only after receipt verification, durable cleanup
@@ -71,7 +60,7 @@ meeting_worker_result meeting_worker_pass(const meeting_online_config *config, s
                 break;
             }
             if (status == MEETING_UPLOAD_CONFIRMED) result.confirmed++;
-            else result.failed++;
+            else {result.failed++;if(status==MEETING_UPLOAD_UNSUPPORTED)result.upgrade_required=true;}
         }
         if (result.paused) break;
     }

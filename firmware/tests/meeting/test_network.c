@@ -239,10 +239,14 @@ static void test_continuation(void)
     assert(meeting_network_continuation_state()==MEETING_CONTINUATION_IDLE);
 
     ip=1;
+    targeted_result=MEETING_UPLOAD_UNSUPPORTED;
+    assert(meeting_network_continue_after_upload(45));run_worker_iteration();
+    assert(meeting_network_continuation_state()==MEETING_CONTINUATION_FAILED&&state_before_wait==MEETING_NETWORK_UPGRADE_REQUIRED);
+    meeting_network_cancel_continuation();
     targeted_result=MEETING_UPLOAD_FAILED;
     assert(meeting_network_continue_after_upload(45));
     run_worker_iteration();
-    assert(targeted_uploads==5&&targeted_id==45);
+    assert(targeted_uploads==6&&targeted_id==45);
     assert(meeting_network_continuation_state()==MEETING_CONTINUATION_FAILED);
     assert(state_before_wait==MEETING_NETWORK_RETRY);
     meeting_network_cancel_continuation();
@@ -262,7 +266,10 @@ int main(void)
     try_calls=0;fail_try=2;assert(meeting_network_clock_view(&zone)==MEETING_CLOCK_CHECKING);
     try_calls=0;fail_try=0;assert(meeting_network_clock_view(&zone)==MEETING_CLOCK_TRUSTED&&zone==480);
     wall=1800000200;assert(meeting_network_clock_view(&zone)==MEETING_CLOCK_OFF);wall=1800000000;s_clock=clock;
-    int64_t captured=0;assert(meeting_network_trusted_time(&captured)&&captured==1800000000);
+    int64_t captured=0;uint64_t captured_mono=0;
+    assert(meeting_network_trusted_time_anchor(&captured,&captured_mono)&&captured==1800000000&&captured_mono==(uint64_t)mono_us/1000);
+    assert(!meeting_network_trusted_time_anchor(&captured,NULL));
+    assert(meeting_network_trusted_time(&captured)&&captured==1800000000);
     wall=1800000200;assert(!meeting_network_trusted_time(&captured));wall=1800000000;
     s_clock=clock;assert(meeting_network_trusted_time(&captured));
     assert(meeting_network_activate(&cfg,&clock,&io)==ESP_ERR_INVALID_STATE);
