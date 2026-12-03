@@ -12,7 +12,7 @@ test('four segments amend owners without losing old actions and send only previo
  const adapter=createCollectionMinutesAdapter(host,'key');let previous=null;
  for(let i=0;i<4;i++)previous=await adapter({previous,next:{recordingId:'r'+i,transcript:transcripts.get('r'+i)},snapshot:snapshot(i+1)},{transcripts});
  a.equal(previous.actions[0].itemId,'action1');a.equal(previous.actions[0].owner,'小李');a.equal(previous.reviewRequired,true);a.equal(previous.coverage.durationSeconds,7200);a.match(previous.meeting.duration,/120/);
- for(let i=0;i<requests.length;i++){const prompt=requests[i].message;for(let j=0;j<i;j++)a.equal(prompt.includes('BACKGROUND_'+j),false);a.ok(prompt.includes('BACKGROUND_'+i));a.deepEqual(Object.keys(requests[i]),['message'])}
+ for(let i=0;i<requests.length;i++){const prompt=requests[i].message;for(let j=0;j<i;j++)a.equal(prompt.includes('BACKGROUND_'+j),false);a.ok(prompt.includes('BACKGROUND_'+i));a.deepEqual(Object.keys(requests[i]),['runId','message']);a.match(requests[i].runId,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)}
 });
 test('missing old actions, duplicate IDs and unsupported modifications fail closed',()=>{
  const previous=validate(first(),1),raw=first();raw.actions=[];a.throws(()=>validate(raw,2,previous),/item_disposition/);
@@ -62,4 +62,93 @@ test('observed session span includes pauses while effective duration and histori
  a.equal(validateCollectionMinutes(raw,{snapshot:snap,transcripts:map}).coverage.wallClockSource,'estimated');
  map.set('r1',{...map.get('r1'),timeTrust:'unverified'});
  const untrusted=validateCollectionMinutes(raw,{snapshot:snap,transcripts:map});a.equal(untrusted.coverage.wallClockSeconds,null);a.equal(untrusted.coverage.wallClockSource,null);
+});
+
+const compactCall=async(previous,raw,n=2)=>{
+ const host={app:{request:async()=>Response.json({state:'completed',text:JSON.stringify(raw)})}};
+ return createCollectionMinutesAdapter(host,'key')({previous,next:{recordingId:'r'+(n-1),transcript:transcripts.get('r'+(n-1))},snapshot:snapshot(n)},{transcripts});
+};
+test('cumulative prompt excludes repeated historical evidence and server metadata without changing new source text',()=>{
+ const previous=validate(first(),1);previous.changes=[{previousItem:{text:'HISTORICAL_DUPLICATE_SENTINEL'}}];
+ const next={recordingId:'r1',transcript:{...transcripts.get('r1'),segments:[{id:'s0',text:'  原文\n\n不合并  '},{id:'s1',text:'继续。'}]}};
+ const prompt=buildCollectionPrompt({previous,next,snapshot:snapshot(2)}),data=JSON.parse(prompt.split('\n数据：\n')[1]);
+ a.doesNotMatch(prompt,/HISTORICAL_DUPLICATE_SENTINEL/);a.doesNotMatch(prompt,/小王周五交付方案。/);
+ a.deepEqual(data.previous.actions[0].evidence,[{refId:'e0'}]);
+ a.deepEqual(data.next.transcript,{versionId:'v1',segments:next.transcript.segments});
+ a.equal(data.previous.snapshot,undefined);a.equal(data.previous.coverage,undefined);a.equal(data.previous.meeting.duration,undefined);a.equal(data.previous.changes,undefined);
+});
+test('compact keep dispositions restore exact prior items without asking the model to copy their content',async()=>{
+ const initial=first();initial.actions.push({...structuredClone(initial.actions[0]),itemId:'action2',text:'保留顺序'});
+ const previous=validate(initial,1),before=JSON.stringify(previous),raw={...first(),actions:[],changes:previous.actions.map(x=>({itemId:x.itemId,action:'keep',targetIds:[x.itemId]}))};
+ const result=await compactCall(previous,raw);
+ a.deepEqual(result.actions,previous.actions);a.equal(result.changes.length,2);a.deepEqual(result.changes[0].previousItem,previous.actions[0]);
+ a.equal(JSON.stringify(previous),before);a.equal(result.coverage.coveredCount,2);
+});
+test('compact old references expand to exact evidence and modified/new entries still require new material',async()=>{
+ const previous=validate(first(),1),raw=first();raw.actions[0].owner='小李';raw.actions[0].evidence=[{refId:'e0'},{recordingId:'r1',versionId:'v1',segmentId:'s0'}];
+ raw.changes=[{itemId:'action1',action:'update',targetIds:['action1'],reason:'更换负责人'}];
+ const result=await compactCall(previous,raw);a.deepEqual(result.actions[0].evidence,[ref(0),ref(1)]);a.equal(result.actions[0].owner,'小李');
+ raw.actions[0].evidence=[{refId:'e0'}];await a.rejects(()=>compactCall(previous,raw),/modified_item_missing_new_evidence/);
+ raw.actions[0].evidence=[{recordingId:'r1',versionId:'v1',segmentId:'s0'}];a.throws(()=>validate(raw,2,previous),/modified_item_missing_old_evidence/);
+ const inherited=await compactCall(previous,raw);a.deepEqual(inherited.actions[0].evidence,[ref(1),ref(0)]);
+});
+test('compact hydration rejects unknown/mixed references and cannot conceal changed or misplaced kept items',async()=>{
+ const previous=validate(first(),1),raw=first();raw.changes=[{itemId:'action1',action:'keep',targetIds:['action1']}];
+ for(const reference of [{refId:'missing'},{refId:'e0',quote:'spoofed'},{refId:'e0',recordingId:'r1'},{refId:0}]){raw.actions[0].evidence=[reference];await a.rejects(()=>compactCall(previous,raw),/invalid_evidence_format/)}
+ raw.actions[0].evidence=[{refId:'e0'}];raw.actions[0].text='偷偷修改';await a.rejects(()=>compactCall(previous,raw),/kept_item_changed/);
+ raw.actions[0].text=previous.actions[0].text;raw.decisions=raw.actions;raw.actions=[];await a.rejects(()=>compactCall(previous,raw),/kept_item_changed/);
+ raw.decisions=[];raw.changes=[];await a.rejects(()=>compactCall(previous,raw),/invalid_item_disposition/);
+ raw.changes=[{itemId:'action1',action:'keep',targetIds:['action1']},{itemId:'action1',action:'keep',targetIds:['action1']}];await a.rejects(()=>compactCall(previous,raw),/invalid_item_disposition/);
+});
+test('compact output preserves kept item order around updated items and appends new items',async()=>{
+ const initial=first();initial.actions=Array.from({length:3},(_,i)=>({...structuredClone(initial.actions[0]),itemId:'a'+i,text:'任务'+i}));
+ const previous=validate(initial,1),raw=first();raw.actions=[{...structuredClone(initial.actions[1]),owner:'小李',evidence:[{refId:'e0'},ref(1)]},{itemId:'new',text:'新任务',evidence:[ref(1)]}];
+ raw.changes=initial.actions.map((x,i)=>({itemId:x.itemId,action:i===1?'update':'keep',targetIds:[x.itemId],...(i===1?{reason:'负责人调整'}:{})}));
+ const result=await compactCall(previous,raw);a.deepEqual(result.actions.map(x=>x.itemId),['a0','a1','a2','new']);
+});
+
+test('compact merge preserves each source item evidence and its audit snapshot',async()=>{
+ const initial=first();const background={recordingId:'r0',versionId:'v0',segmentId:'background',start:0,end:12,quote:'BACKGROUND_0'};
+ initial.actions.push({...structuredClone(initial.actions[0]),itemId:'action2',text:'另一个任务',evidence:[background]});
+ const previous=validate(initial,1),raw=first();raw.actions=[{itemId:'combined',text:'合并任务',owner:'小李',priority:'高',evidence:[{refId:'e0'},{refId:'e1'},ref(1)]}];
+ raw.changes=previous.actions.map(({itemId})=>({itemId,action:'merge',targetIds:['combined'],reason:'合并处理'}));
+ const result=await compactCall(previous,raw);a.deepEqual(result.actions[0].evidence,[ref(0),background,ref(1)]);
+ a.deepEqual(result.changes.map(x=>x.previousItem),previous.actions);
+ raw.actions[0].evidence=[ref(1)];a.throws(()=>validate(raw,2,previous),/modified_item_missing_old_evidence/);
+ const inherited=await compactCall(previous,raw);a.deepEqual(inherited.actions[0].evidence,[ref(1),ref(0),background]);a.deepEqual(inherited.changes.map(x=>x.previousItem),previous.actions);
+});
+test('expanded compact references still validate source versions and exact quoted Unicode ranges',async()=>{
+ const initial=first();initial.actions[0].evidence[0]={...ref(0),start:2,end:4,quote:Array.from(text[0]).slice(2,4).join('')};
+ const previous=validate(initial,1),raw=first();raw.actions[0].evidence=[{refId:'e0'},ref(1)];raw.actions[0].owner='小李';raw.changes=[{itemId:'action1',action:'update',targetIds:['action1'],reason:'本段明确'}];
+ const result=await compactCall(previous,raw);a.deepEqual(result.actions[0].evidence[0],previous.actions[0].evidence[0]);
+ const broken=structuredClone(previous);broken.actions[0].evidence[0].quote='篡改';await a.rejects(()=>compactCall(broken,raw),/invalid_evidence_quote/);
+ broken.actions[0].evidence[0]=previous.actions[0].evidence[0];broken.snapshot.members[0].transcriptVersion='wrong';await a.rejects(()=>compactCall(broken,raw),/invalid_previous_snapshot/);
+});
+test('first compact round rejects history handles and later round resolves handles from only its own previous revision',async()=>{
+ const raw=first();raw.actions[0].evidence=[{refId:'e0'}];await a.rejects(()=>compactCall(null,raw,1),/invalid_evidence_format/);
+ const one=validate(first(),1),second=first();second.actions[0].evidence=[{refId:'e0'},ref(1)];second.changes=[{itemId:'action1',action:'update',targetIds:['action1'],reason:'增加新依据'}];
+ const previous=await compactCall(one,second),third=first();third.actions[0].evidence=[{refId:'e0'},{refId:'e1'},ref(2)];third.changes=second.changes;
+ const result=await compactCall(previous,third,3);a.deepEqual(result.actions[0].evidence,[ref(0),ref(1),ref(2)]);
+ third.actions[0].evidence[1]={refId:'e2'};await a.rejects(()=>compactCall(previous,third,3),/invalid_evidence_format/);
+});
+
+
+test('automatic evidence inheritance never repairs invalid references or invents dispositions and targets',async()=>{
+ const previous=validate(first(),1),base=first();base.actions[0].owner='小李';base.actions[0].evidence=[ref(1)];base.changes=[{itemId:'action1',action:'update',targetIds:['action1'],reason:'更换负责人'}];
+ for(const invalidRef of [{...ref(0),quote:'伪造'},null,{refId:'unknown'},{...ref(1),versionId:'wrong'}]){
+  const raw=structuredClone(base);raw.actions[0].evidence.push(invalidRef);await a.rejects(()=>compactCall(previous,raw),/invalid_evidence/);
+ }
+ const absentNew=structuredClone(base);absentNew.actions[0].evidence=[];await a.rejects(()=>compactCall(previous,absentNew),/modified_item_missing_new_evidence/);
+ for(const changes of [[],[...base.changes,...base.changes],[{...base.changes[0],targetIds:['missing']}],[{...base.changes[0],reason:''}],[{...base.changes[0],itemId:'unknown'}]]){
+  const raw=structuredClone(base);raw.changes=changes;await a.rejects(()=>compactCall(previous,raw),/invalid_item_disposition/);
+ }
+ const wrongSection=structuredClone(base);wrongSection.decisions=wrongSection.actions;wrongSection.actions=[];await a.rejects(()=>compactCall(previous,wrongSection),/invalid_item_disposition/);
+ const wrongUpdate=structuredClone(base);wrongUpdate.actions[0].itemId='new';wrongUpdate.changes[0].targetIds=['new'];await a.rejects(()=>compactCall(previous,wrongUpdate),/invalid_item_disposition/);
+ const changedKeep=structuredClone(base);changedKeep.changes[0].action='keep';await a.rejects(()=>compactCall(previous,changedKeep),/kept_item_changed/);
+});
+test('supersede inheritance preserves old provenance for every explicit destination without reusing the old ID',async()=>{
+ const previous=validate(first(),1),raw=first();raw.actions=[{itemId:'replacement1',text:'改做验证',evidence:[ref(1)]},{itemId:'replacement2',text:'验证后汇报',evidence:[ref(1)]}];
+ raw.changes=[{itemId:'action1',action:'supersede',targetIds:['replacement1','replacement2'],reason:'取消并替换工作'}];
+ const result=await compactCall(previous,raw);for(const item of result.actions)a.deepEqual(item.evidence,[ref(1),ref(0)]);
+ a.equal(result.actions.some(item=>item.itemId==='action1'),false);a.deepEqual(result.changes[0].previousItem,previous.actions[0]);
 });

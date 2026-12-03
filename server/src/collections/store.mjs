@@ -1,5 +1,5 @@
 import {recordingInterval} from '../recording-time.mjs';
-import {collectionPage,collectionDetail,collectionVersions,saveCollectionEdit,renameCollection,retryCollection,removeCollection} from './admin.mjs';
+import {collectionPage,collectionDetail,collectionVersions,collectionMinutesFailure,saveCollectionEdit,renameCollection,retryCollection,removeCollection} from './admin.mjs';
 import {inLifecycleTransaction,databaseNow,startRetentionInTx} from '../recording-lifecycle.mjs';
 import {validateCollectionMinutes,seedCollectionMinutes} from './minutes.mjs';
 import {randomUUID,createHash} from 'node:crypto';
@@ -13,6 +13,7 @@ export class CollectionStore {
  page(query){return collectionPage(this,query)}
  detail(id,options){return collectionDetail(this,id,options)}
  versions(id){return collectionVersions(this,id)}
+ minutesFailure(id){return collectionMinutesFailure(this,id)}
  saveEdit(id,body){return saveCollectionEdit(this,id,body)}
  rename(id,body){return renameCollection(this,id,body)}
  retryWork(id,body){return retryCollection(this,id,body)}

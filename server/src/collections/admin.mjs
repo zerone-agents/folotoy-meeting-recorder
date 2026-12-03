@@ -39,6 +39,16 @@ export function collectionDetail(cs,id,{revision=null}={}){return cs.store.tx(()
  })}
 function collectionVersionsInTx(cs,id){return cs.db.prepare(`SELECT r.revision,r.covered_count AS coveredCount,r.state,r.created_at AS createdAt,CASE WHEN r.state='valid' THEN COALESCE(e.edit_revision,0) ELSE 0 END AS editRevision FROM collection_revisions r LEFT JOIN collection_edits e ON e.collection_id=r.collection_id AND e.source_revision=r.revision WHERE r.collection_id=? ORDER BY r.revision DESC`).all(id).map(v=>({...v,edited:v.editRevision>0}))}
 export function collectionVersions(cs,id){return cs.store.tx(()=>{if(cs.get(id).lifecycle!=='active')fail('not_found');cs.members(id);return collectionVersionsInTx(cs,id)})}
+/** Diagnostics contain source text: check every captured input, including former members. */
+export function collectionMinutesFailure(cs,id){return cs.store.tx(()=>{
+ if(cs.get(id).lifecycle!=='active')fail('not_found');cs.members(id);
+ const row=cs.db.prepare('SELECT generation,input_hash,data FROM collection_diagnostics WHERE collection_id=? ORDER BY generation DESC LIMIT 1').get(id);
+ if(!row)return {failure:null};
+ const dependencies=cs.db.prepare('SELECT recording_id FROM collection_diagnostic_inputs WHERE collection_id=? AND generation=?').all(id,row.generation);
+ if(!dependencies.length)fail('content_unavailable');
+ cs.store.live(dependencies.map(r=>r.recording_id),()=>{});
+ return {generation:row.generation,inputHash:row.input_hash,failure:JSON.parse(row.data)};
+})}
 export function saveCollectionEdit(cs,id,{sourceRevision,editRevision,markdown}){if(!Number.isSafeInteger(sourceRevision)||sourceRevision<1||typeof markdown!=='string'||Buffer.byteLength(markdown)>1048576||!Number.isSafeInteger(editRevision)||editRevision<0)fail('invalid');return cs.store.tx(()=>{collectionSnapshotInTx(cs.store,id,sourceRevision);const prior=cs.db.prepare('SELECT edit_revision FROM collection_edits WHERE collection_id=? AND source_revision=?').get(id,sourceRevision);if((prior?.edit_revision??0)!==editRevision)fail('conflict');const next=editRevision+1;cs.db.prepare('INSERT INTO collection_edits VALUES(?,?,?,?) ON CONFLICT(collection_id,source_revision) DO UPDATE SET edit_revision=excluded.edit_revision,markdown=excluded.markdown').run(id,sourceRevision,next,markdown);return {sourceRevision,editRevision:next}})}
 function activeEpoch(cs,id,epoch){const c=cs.get(id);if(c.lifecycle!=='active'||!Number.isSafeInteger(epoch)||epoch!==c.membership_epoch)fail('conflict');cs.members(id);return c}
 export function renameCollection(cs,id,{membershipEpoch,title}){if(typeof title!=='string'||!title.trim()||title.length>120||/[\r\n]/.test(title))fail('invalid');return cs.store.tx(()=>{activeEpoch(cs,id,membershipEpoch);cs.db.prepare('UPDATE collections SET title_override=? WHERE id=?').run(title.trim(),id);return {title:title.trim()}})}
