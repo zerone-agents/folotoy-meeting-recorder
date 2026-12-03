@@ -187,7 +187,7 @@ export class CollectionStore {
  projectLegacyInTx(recordingId){const c=this.forRecording(recordingId);if(!c||c.lifecycle!=='active')return;
   if(this.members(c.id).length!==1){this.queueInTx(c.id);return}
   const source=this.db.prepare('SELECT * FROM meetings WHERE id=?').get(recordingId);if(!source.transcript||!source.minutes)return;
-  const transcript={...JSON.parse(source.transcript),recordedAt:source.recorded_at,timeTrust:source.time_trust,captureReason:source.reason};
+  const transcript={...JSON.parse(source.transcript),recordedAt:source.recorded_at,endedAt:source.ended_at??null,timeTrust:source.time_trust,captureReason:source.reason};
   const members=[{recordingId,transcriptVersion:transcript.versionId}],inputHash=createHash('sha256').update(JSON.stringify(members)).digest('hex');
   if(this.db.prepare("SELECT 1 FROM collection_revisions WHERE collection_id=? AND input_hash=? AND model_key='legacy'").get(c.id,inputHash))return;
   const snapshot={snapshotId:randomUUID(),collectionId:c.id,revision:c.revision_counter+1,membershipEpoch:c.membership_epoch,members,inputHash};let minutes;
