@@ -66,6 +66,7 @@ export function migrateCollections(db,{restoreMode=false}={}) {
   `);
   const shareColumns=new Set(db.prepare('PRAGMA table_info(collection_shares)').all().map(x=>x.name));
   if(!shareColumns.has('markdown'))db.exec('ALTER TABLE collection_shares ADD COLUMN markdown TEXT');
+  if(!shareColumns.has('total_segments'))db.exec('ALTER TABLE collection_shares ADD COLUMN total_segments INTEGER');
   const subColumns=new Set(db.prepare('PRAGMA table_info(meeting_subscriptions)').all().map(x=>x.name));
   if(!subColumns.has('collection_mode'))db.exec("ALTER TABLE meeting_subscriptions ADD COLUMN collection_mode TEXT NOT NULL DEFAULT 'legacy' CHECK(collection_mode IN ('legacy','collections'))");
   if(!subColumns.has('collection_capability'))db.exec("ALTER TABLE meeting_subscriptions ADD COLUMN collection_capability INTEGER NOT NULL DEFAULT 0 CHECK(collection_capability IN (0,1))");

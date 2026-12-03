@@ -12,7 +12,7 @@ test('legacy minutes without coverage display only their snapshot duration after
  a.equal(s.db.prepare('SELECT minutes FROM collection_revisions WHERE collection_id=? AND revision=1').get(id).minutes,original);
 });
 async function add(s,id,start){addAudioSource(s,id,{start});await processOne(s,id,'queued',adapters);const c=s.collections.forRecording(id).id;await processCollectionOne(s,c,adapters);return c}
-async function ui(s){const names=['token','status','list','detail','more','load','pending','workspace','page-size','page-info','previous-page','next-page','search','filter','refresh','logout'],ids=Object.fromEntries(names.map(n=>[n,new Element()]));ids.token.value='admin-token';ids.workspace.dataset.collections='true';ids.filter.value='all';const app=createMeetingRouter(s,{adminToken:'admin-token'}),requests=[],context={document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag),body:new Element()},location:{href:'https://local/meeting-service/ui'},URL,setTimeout,clearTimeout,confirm:()=>true,fetch:(u,o)=>{const p=new URL(u).pathname.replace('/meeting-service','')+new URL(u).search;requests.push(p);return app.request(p,o)}};const html=await meetingUi({collectionsEnabled:true}).text();a.match(html,/data-collections="true"/);runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],context);return {ids,context,requests}}
+async function ui(s){const names=['token','status','list','detail','more','load','pending','workspace','page-size','page-info','previous-page','next-page','search','filter','refresh','logout'],ids=Object.fromEntries(names.map(n=>[n,new Element()])),sidebar=new Element('aside'),top=new Element('div'),subscriptions=new Element('button');sidebar.append(ids.list);ids.list.parentElement=sidebar;top.append(subscriptions);subscriptions.parentElement=top;ids['subscriptions-open']=subscriptions;ids.sidebar=sidebar;ids.top=top;ids.token.value='admin-token';ids.workspace.hidden=true;ids.workspace.dataset.collections='true';ids.filter.value='all';const app=createMeetingRouter(s,{adminToken:'admin-token'}),requests=[],context={document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag),body:new Element()},location:{href:'https://local/meeting-service/ui'},URL,setTimeout,clearTimeout,confirm:()=>true,fetch:(u,o)=>{const p=new URL(u).pathname.replace('/meeting-service','')+new URL(u).search;requests.push(p);return app.request(p,o)}};const html=await meetingUi({collectionsEnabled:true}).text();a.match(html,/data-collections="true"/);runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],context);return {ids,context,requests}}
 test('collection workbench keeps tabs, selection and scroll on refresh and downloads same source text',async t=>{const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();const id=await add(s,'a',1796000000);await add(s,'b',1796000061);const {ids,context,requests}=await ui(s);ids.list.scroller=new Element();ids.detail.scroller=new Element();await ids.load.click();a.match(ids.list.textContent,/2 段/);a.doesNotMatch(ids.list.textContent,new RegExp(id));await ids.list.children[0].children[1].click();const tabs=ids.detail.children.find(x=>x.className==='tabs');a.deepEqual(tabs.children.map(x=>x.textContent),['会议转录','会议纪要']);await tabs.children[0].click();ids.detail.scroller.scrollTop=270;ids.list.scroller.scrollTop=95;await context.load(true);a.equal(ids.detail.scroller.scrollTop,270);a.equal(ids.list.scroller.scrollTop,95);const panels=ids.detail.children.find(x=>x.className==='detail-columns');a.equal(panels.children[0].hidden,false);a.match(panels.children[0].textContent,/第 1 段/);a.match(panels.children[0].textContent,/第 2 段/);a.ok(requests.some(x=>x.startsWith('/admin/collections?')))});
 test('new version does not overwrite dirty editor and saved historical draft stays on original revision',async t=>{const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();const id=await add(s,'a',1796000000),{ids,context}=await ui(s);await ids.load.click();await ids.list.children[0].children[1].click();await descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent==='编辑纪要').click();const editor=descendants(ids.detail).find(x=>x.tag==='textarea');editor.value='人工逐字保留\n\n  空白';editor.listeners.input();await add(s,'b',1796000061);await context.load(true);a.equal(descendants(ids.detail).find(x=>x.tag==='textarea'),editor);await descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent==='保存修改').click();a.equal(s.collections.detail(id,{revision:1}).minutesMarkdown,'人工逐字保留\n\n  空白');a.equal(s.collections.detail(id).revision,2);a.doesNotMatch(s.collections.detail(id).minutesMarkdown,/人工逐字保留/)});
 test('clicking edit again preserves the open draft and scroll position',async t=>{
@@ -37,7 +37,7 @@ test('saving while continuing to type preserves the newer draft and saves it on 
  const stored=await (await context.fetch(new URL('/meeting-service/admin/collections/'+id,'https://local'),{headers:{Authorization:'Bearer admin-token'}})).json();a.equal(stored.minutesMarkdown,'先提交的正文\n保存过程中继续输入');a.equal(stored.editRevision,2);a.doesNotMatch(ids.status.textContent,/409/);
 });
 test('returning to the original text during a pending save survives refresh and can be saved again',async t=>{
- const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();const id=await add(s,'a',1796000000);
+ const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();const id=await add(s,'a',1796000000);await add(s,'b',1796000061);
  const {ids,context}=await ui(s);await ids.load.click();await ids.list.children[0].children[1].click();await descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent==='编辑纪要').click();
  const editor=descendants(ids.detail).find(x=>x.tag==='textarea'),original=editor.value,save=descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent==='保存修改');
  editor.value='本次提交正文';editor.listeners.input();
@@ -116,10 +116,84 @@ test('latest version identifies older human drafts and lets users compare and co
  const stored=await (await context.fetch(new URL('/meeting-service/admin/collections/'+id+'?revision=1','https://local'),{headers:{Authorization:'Bearer admin-token'}})).json();a.equal(stored.minutesMarkdown,'继续编辑旧版人工稿');
 });
 test('split preview shows grouping boundary and external impact; conflict refreshes instead of leaving a stuck apply',async t=>{
- const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();const id=await add(s,'a',1796000000);await add(s,'b',1796000061);const {ids,context,requests}=await ui(s);await ids.load.click();await ids.list.children[0].children[1].click();const split=descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent.includes('从此处拆分'));a.ok(split);await split.click();const dialog=context.document.body.children.at(-1);await descendants(dialog).find(x=>x.textContent==='预览影响').click();a.match(dialog.textContent,/调整前/);a.match(dialog.textContent,/调整后/);a.match(dialog.textContent,/分组 2/);a.match(dialog.textContent,/手动管理/);a.match(dialog.textContent,/已外发来源/);
+ const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();const id=await add(s,'a',1796000000);await add(s,'b',1796000061);const {ids,context,requests}=await ui(s);await ids.load.click();await ids.list.children[0].children[1].click();const split=descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent.includes('从此处拆分'));a.ok(split);await split.click();const dialog=context.document.body.children.at(-1);a.equal(descendants(dialog).find(x=>x.textContent==='预览影响'),undefined);a.match(dialog.textContent,/调整前/);a.match(dialog.textContent,/调整后/);a.match(dialog.textContent,/分组 2/);a.match(dialog.textContent,/手动管理/);a.match(dialog.textContent,/已外发来源/);
  const dissolve={type:'dissolve',collectionId:id},p=s.collections.previewMembership(dissolve);s.collections.applyMembership(dissolve,p.expectedEpochs);const before=requests.length;await descendants(dialog).find(x=>x.textContent==='确认应用').click();a.equal(dialog.closed,true);a.ok(requests.slice(before).some(x=>x.startsWith('/admin/collections?')));a.match(ids.status.textContent,/成员已变化/);
 });
-
+test('merge selection is hidden by default, opened from the header entry, and closed after a merge',async t=>{
+ const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();await add(s,'a',1796000000);await add(s,'b',1796100000);await add(s,'c',1796200000);
+ const {ids,context}=await ui(s);
+ const entry=ids.top.children[0],toolbar=ids.sidebar.children[0],checks=()=>ids.list.children.map(li=>li.children[0]);
+ // Signed-out header click must not activate merge mode.
+ await entry.click();a.equal(toolbar.hidden,true);a.equal(entry['aria-pressed'],'false');a.equal(entry.className,'quiet');
+ await ids.load.click();
+ a.equal(entry.textContent,'合并录音');a.equal(ids.top.children[1],ids['subscriptions-open']);a.equal(toolbar.hidden,true);a.equal(ids.list.children.length,3);a.ok(checks().every(x=>x.hidden));a.doesNotMatch(ids.list.textContent,/段|已汇总/);
+ await ids.list.children[0].children[1].click();a.doesNotMatch(ids.detail.textContent,/段|累计|解散合集|删除合集/);a.ok(descendants(ids.detail).some(x=>x.tag==='button'&&x.textContent==='下载录音'));a.ok(descendants(ids.detail).some(x=>x.tag==='button'&&x.textContent==='删除会议'));
+ // Opening merge mode while editing a draft must not trigger draft-discard confirmation.
+ await descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent==='编辑纪要').click();const editor=descendants(ids.detail).find(x=>x.tag==='textarea');editor.value='草稿';editor.listeners.input();
+ let prompts=0;context.confirm=()=>{prompts++;return true};
+ await entry.click();a.equal(prompts,0);a.equal(toolbar.hidden,false);a.equal(entry['aria-pressed'],'true');a.equal(entry.className,'quiet active');a.ok(checks().every(x=>!x.hidden));
+ // Clicking entry again exits merge mode.
+ await entry.click();a.equal(toolbar.hidden,true);a.equal(entry['aria-pressed'],'false');a.equal(entry.className,'quiet');a.ok(checks().every(x=>x.hidden));
+ await descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent==='取消编辑').click();
+ // Dialog cancel keeps merge mode and selection; 409 conflict keeps merge mode and resets selection.
+ await entry.click();for(const check of checks().slice(0,2)){check.checked=true;check.listeners.change()}a.match(toolbar.textContent,/已选 2 条/);
+ await descendants(toolbar).find(x=>x.textContent==='合并所选').click();let dialog=context.document.body.children.at(-1);
+ await descendants(dialog).find(x=>x.textContent==='取消').click();a.equal(dialog.closed,true);a.equal(toolbar.hidden,false);a.match(toolbar.textContent,/已选 2 条/);
+ await descendants(toolbar).find(x=>x.textContent==='合并所选').click();dialog=context.document.body.children.at(-1);
+ const bump=s.collections.forRecording('c').id;s.collections.rename(bump,{membershipEpoch:s.collections.get(bump).membership_epoch,title:'改名'});
+ const dissolve={type:'dissolve',collectionId:bump};s.collections.applyMembership(dissolve,s.collections.previewMembership(dissolve).expectedEpochs);
+ await descendants(dialog).find(x=>x.textContent==='确认应用').click();a.equal(dialog.closed,true);a.equal(toolbar.hidden,false);a.match(toolbar.textContent,/已选 0 条/);a.match(ids.status.textContent,/成员已变化/);
+ // Deleting a checked meeting removes it from picks and updates the counter.
+ checks()[0].checked=true;checks()[0].listeners.change();a.match(toolbar.textContent,/已选 1 条/);
+ await ids.list.children[0].children[1].click();await descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent==='删除会议').click();a.match(toolbar.textContent,/已选 0 条/);a.equal(ids.list.children.length,2);
+ // Completing a merge exits merge mode; splitting while in merge mode stays in merge mode.
+ for(const check of checks()){check.checked=true;check.listeners.change()}a.match(toolbar.textContent,/已选 2 条/);
+ await descendants(toolbar).find(x=>x.textContent==='合并所选').click();dialog=context.document.body.children.at(-1);
+ const apply=descendants(dialog).find(x=>x.textContent==='确认应用');a.equal(apply.disabled,false);await apply.click();
+ a.equal(dialog.closed,true);a.equal(toolbar.hidden,true);a.equal(entry['aria-pressed'],'false');a.equal(entry.className,'quiet');a.equal(ids.list.children.length,1);a.match(ids.list.textContent,/2 段/);a.ok(checks().every(x=>x.hidden&&!x.checked));
+ await entry.click();await ids.list.children[0].children[1].click();
+ await descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent.includes('从此处拆分')).click();dialog=context.document.body.children.at(-1);
+ await descendants(dialog).find(x=>x.textContent==='确认应用').click();a.equal(toolbar.hidden,false);a.equal(ids.list.children.length,2);
+ // Toolbar cancel and logout both exit merge mode.
+ await descendants(toolbar).find(x=>x.textContent==='取消').click();a.equal(toolbar.hidden,true);a.ok(checks().every(x=>x.hidden));
+ await entry.click();a.equal(toolbar.hidden,false);ids.logout.click();a.equal(toolbar.hidden,true);a.equal(entry['aria-pressed'],'false');a.equal(entry.className,'quiet');
+});
+test('partial multi-segment coverage keeps segment labels, and single-segment shows aligned status and transcript before minutes complete',async t=>{
+ const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();
+ // Multi-segment collection where only segment 1 has minutes so far:
+ const multiId=await add(s,'a',1796000000);addAudioSource(s,'b',{start:1796000061});s.collections.setDuration('b',1);s.collections.reconcileOwner('device');
+ const partial=s.collections.detail(multiId);a.equal(partial.coveredCount,1);a.match(partial.transcriptText,/第 1 段/);a.match(partial.minutesMarkdown,/累计纪要覆盖前 1 段录音/);
+ // Single-segment recording with ASR completed and minutes currently running:
+ addAudioSource(s,'solo',{start:1796100000});await processOne(s,'solo','queued',adapters);
+ const soloId=s.collections.forRecording('solo').id;s.db.prepare("UPDATE collection_jobs SET state='running' WHERE collection_id=?").run(soloId);
+ const {ids}=await ui(s);await ids.load.click();
+ a.match(ids.list.children[0].textContent,/生成纪要中/);
+ await ids.list.children[0].children[1].click();
+ a.match(ids.detail.textContent,/状态：生成纪要中/);a.match(ids.detail.textContent,/原文/);
+});
+test('merge submit prevents double dialogs and closing dialog ignores late preview failures',async t=>{
+ const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();await add(s,'a',1796000000);await add(s,'b',1796100000);
+ const {ids,context}=await ui(s);await ids.load.click();
+ const entry=ids.top.children[0],toolbar=ids.sidebar.children[0],checks=()=>ids.list.children.map(li=>li.children[0]);
+ await entry.click();for(const check of checks()){check.checked=true;check.listeners.change()}
+ const origFetch=context.fetch,holdPreview=Promise.withResolvers(),previewStarted=Promise.withResolvers();
+ context.fetch=async(u,o)=>{if(String(u).includes('/membership-preview')){previewStarted.resolve();await holdPreview.promise;throw Error('late preview error')}return origFetch(u,o)};
+ const submitBtn=descendants(toolbar).find(x=>x.textContent==='合并所选');
+ const p1=submitBtn.click(),p2=submitBtn.click();await previewStarted.promise;
+ a.equal(context.document.body.children.length,1);
+ const dialog=context.document.body.children[0];await descendants(dialog).find(x=>x.textContent==='取消').click();
+ holdPreview.resolve();await Promise.all([p1,p2]);
+ a.equal(ids.status.textContent,'');
+ // Cancelling and immediately re-entering merge mode while mergeSubmit fetches details must ignore stale responses and unlock the button.
+ context.document.body.replaceChildren();
+ const holdDetail=Promise.withResolvers(),detailStarted=Promise.withResolvers();
+ context.fetch=async(u,o)=>{if(/\/admin\/collections\/[^/?]+$/.test(String(u))){detailStarted.resolve();await holdDetail.promise}return origFetch(u,o)};
+ const pending=submitBtn.click();await detailStarted.promise;
+ await descendants(toolbar).find(x=>x.textContent==='取消').click();
+ await entry.click();a.equal(submitBtn.disabled,false);
+ holdDetail.resolve();await pending;
+ a.equal(context.document.body.children.length,0);a.equal(ids.status.textContent,'');
+});
 test('member details show observed and estimated ends and preview uses the server intervals',async t=>{
  const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();
  const S=1796000000;addAudioSource(s,'observed',{start:S,duration:20,endedAt:S+380});await processOne(s,'observed','queued',adapters);const id=s.collections.forRecording('observed').id;await processCollectionOne(s,id,adapters);
