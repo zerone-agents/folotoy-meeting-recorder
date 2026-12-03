@@ -149,3 +149,39 @@ test('merge selection is hidden by default, opened from the header entry, and cl
  await descendants(toolbar).find(x=>x.textContent==='取消').click();a.equal(toolbar.hidden,true);a.ok(checks().every(x=>x.hidden));
  await entry.click();a.equal(toolbar.hidden,false);ids.logout.click();a.equal(toolbar.hidden,true);a.equal(entry['aria-pressed'],'false');a.equal(entry.className,'quiet');
 });
+test('partial multi-segment coverage keeps segment labels, and single-segment shows aligned status and transcript before minutes complete',async t=>{
+ const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();
+ // Multi-segment collection where only segment 1 has minutes so far:
+ const multiId=await add(s,'a',1796000000);addAudioSource(s,'b',{start:1796000061});s.collections.setDuration('b',1);s.collections.reconcileOwner('device');
+ const partial=s.collections.detail(multiId);a.equal(partial.coveredCount,1);a.match(partial.transcriptText,/第 1 段/);a.match(partial.minutesMarkdown,/累计纪要覆盖前 1 段录音/);
+ // Single-segment recording with ASR completed and minutes currently running:
+ addAudioSource(s,'solo',{start:1796100000});await processOne(s,'solo','queued',adapters);
+ const soloId=s.collections.forRecording('solo').id;s.db.prepare("UPDATE collection_jobs SET state='running' WHERE collection_id=?").run(soloId);
+ const {ids}=await ui(s);await ids.load.click();
+ a.match(ids.list.children[0].textContent,/生成纪要中/);
+ await ids.list.children[0].children[1].click();
+ a.match(ids.detail.textContent,/状态：生成纪要中/);a.match(ids.detail.textContent,/原文/);
+});
+test('merge submit prevents double dialogs and closing dialog ignores late preview failures',async t=>{
+ const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();await add(s,'a',1796000000);await add(s,'b',1796100000);
+ const {ids,context}=await ui(s);await ids.load.click();
+ const entry=ids.top.children[0],toolbar=ids.sidebar.children[0],checks=()=>ids.list.children.map(li=>li.children[0]);
+ await entry.click();for(const check of checks()){check.checked=true;check.listeners.change()}
+ const origFetch=context.fetch,holdPreview=Promise.withResolvers(),previewStarted=Promise.withResolvers();
+ context.fetch=async(u,o)=>{if(String(u).includes('/membership-preview')){previewStarted.resolve();await holdPreview.promise;throw Error('late preview error')}return origFetch(u,o)};
+ const submitBtn=descendants(toolbar).find(x=>x.textContent==='合并所选');
+ const p1=submitBtn.click(),p2=submitBtn.click();await previewStarted.promise;
+ a.equal(context.document.body.children.length,1);
+ const dialog=context.document.body.children[0];await descendants(dialog).find(x=>x.textContent==='取消').click();
+ holdPreview.resolve();await Promise.all([p1,p2]);
+ a.equal(ids.status.textContent,'');
+ // Cancelling and immediately re-entering merge mode while mergeSubmit fetches details must ignore stale responses and unlock the button.
+ context.document.body.replaceChildren();
+ const holdDetail=Promise.withResolvers(),detailStarted=Promise.withResolvers();
+ context.fetch=async(u,o)=>{if(/\/admin\/collections\/[^/?]+$/.test(String(u))){detailStarted.resolve();await holdDetail.promise}return origFetch(u,o)};
+ const pending=submitBtn.click();await detailStarted.promise;
+ await descendants(toolbar).find(x=>x.textContent==='取消').click();
+ await entry.click();a.equal(submitBtn.disabled,false);
+ holdDetail.resolve();await pending;
+ a.equal(context.document.body.children.length,0);a.equal(ids.status.textContent,'');
+});
