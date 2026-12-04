@@ -32,8 +32,8 @@ export function collectionDetail(cs,id,{revision=null}={}){return cs.store.tx(()
  const latestCovered=c.latest_revision===null?0:(cs.db.prepare("SELECT covered_count FROM collection_revisions WHERE collection_id=? AND revision=? AND state='valid'").get(id,c.latest_revision)?.covered_count??0);
  const state=collectionState(cs,job?.state??null,sources,latestCovered);
  const selected=revision??c.latest_revision;
- const parseTranscript=raw=>{if(!raw)return null;try{const parsed=JSON.parse(raw);return parsed&&Array.isArray(parsed.segments)?formatTranscript(parsed):null}catch{return null}};
- const liveParts=sources.map(m=>({recordingId:m.id,text:parseTranscript(m.transcript)}));
+ const verifiedTranscript=m=>{if(!m.transcript)return null;let parsed;try{parsed=JSON.parse(m.transcript)}catch{return null}if(!parsed||!Array.isArray(parsed.segments)||!cs.db.prepare('SELECT 1 FROM transcript_versions WHERE meeting_id=? AND version_id=? AND data=?').get(m.id,parsed.versionId,m.transcript))return null;return formatTranscript(parsed)};
+ const liveParts=sources.map(m=>({recordingId:m.id,text:verifiedTranscript(m)}));
  const singleTranscript=selected===null&&sources.length===1?liveParts[0].text:null;
  const base={id,owner:c.owner,state,membershipEpoch:c.membership_epoch,sourceVersion:c.source_version,revokedThroughVersion:c.revoked_through_version,latestRevision:c.latest_revision,revision:selected,members,retentionSeconds:cs.store.retentionSeconds,job,versions,olderEditedVersions,title:c.title_override,minutesMarkdown:null,transcriptParts:liveParts,...(singleTranscript!==null?{transcriptText:singleTranscript}:{})};
  if(selected===null)return base;if(!Number.isSafeInteger(selected)||selected<1)fail('invalid');const snapshot=collectionSnapshotInTx(cs.store,id,selected),edit=cs.db.prepare('SELECT markdown,edit_revision FROM collection_edits WHERE collection_id=? AND source_revision=?').get(id,selected),historical=selected!==c.latest_revision,byRecording=new Map(snapshot.members.map(m=>[m.recordingId,formatTranscript(m.transcript)]));

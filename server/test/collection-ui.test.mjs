@@ -1,5 +1,6 @@
 import {test} from 'node:test';import {strict as a} from 'node:assert';import {runInNewContext} from 'node:vm';import {meetingUi} from '../src/ui.mjs';import {collectionFixture,addAudioSource} from './collection-fixtures.mjs';import {processOne} from '../src/worker.mjs';import {processCollectionOne} from '../src/collections/worker.mjs';import {createMeetingRouter} from '../src/routes.mjs';
-class Element{constructor(tag='div'){this.tag=tag;this.children=[];this._text='';this.dataset={};this.value='';this.listeners={};this.classList={add(){},remove(){}};this.scrollTop=0}closest(){return this.scroller??null}get textContent(){return this._text+this.children.map(x=>x.textContent).join('')}set textContent(v){this._text=v;this.children=[]}append(...x){this.children.push(...x)}insertBefore(x,b){const i=this.children.indexOf(b);this.children.splice(i<0?this.children.length:i,0,x)}replaceChildren(...x){this._text='';this.children=x}setAttribute(k,v){this[k]=v}addEventListener(n,fn){this.listeners[n]=fn}click(){return this.listeners.click?.()}focus(){}showModal(){}close(){this.closed=true}querySelector(tag){return descendants(this).find(x=>x.tag===tag)}}
+const matches=(x,s)=>s==='[role=menu]'?x.role==='menu':s==='button:not(:disabled)'?x.tag==='button'&&!x.disabled:s.startsWith('.')?(x.className||'').split(/\s+/).includes(s.slice(1)):x.tag===s;
+class Element{constructor(tag='div'){this.tag=tag;this.children=[];this._text='';this.dataset={};this.value='';this.listeners={};this.classList={add(){},remove(){}};this.scrollTop=0}closest(){return this.scroller??null}contains(target){return target===this||descendants(this).includes(target)}get textContent(){return this._text+this.children.map(x=>x.textContent).join('')}set textContent(v){this._text=v;this.children=[]}append(...x){this.children.push(...x)}insertBefore(x,b){const i=this.children.indexOf(b);this.children.splice(i<0?this.children.length:i,0,x)}replaceChildren(...x){this._text='';this.children=x}setAttribute(k,v){this[k]=v}addEventListener(n,fn){this.listeners[n]=fn}click(){return this.listeners.click?.()}focus(){this.focused=true}showModal(){}close(){this.closed=true}querySelector(s){return descendants(this).find(x=>matches(x,s))}querySelectorAll(s){return descendants(this).filter(x=>matches(x,s))}}
 const descendants=x=>x.children.flatMap(c=>[c,...descendants(c)]);
 const adapters={asr:async()=> ' 原文\n ',collectionMinutes:async()=>({meeting:{topic:'连续会议'},summary:'讨论',discussion:[],decisions:[],actions:[],openQuestions:[],changes:[]})};
 test('legacy minutes without coverage display only their snapshot duration after new members join',async t=>{
@@ -12,8 +13,8 @@ test('legacy minutes without coverage display only their snapshot duration after
  a.equal(s.db.prepare('SELECT minutes FROM collection_revisions WHERE collection_id=? AND revision=1').get(id).minutes,original);
 });
 async function add(s,id,start){addAudioSource(s,id,{start});await processOne(s,id,'queued',adapters);const c=s.collections.forRecording(id).id;await processCollectionOne(s,c,adapters);return c}
-async function ui(s){const names=['token','status','list','detail','more','load','pending','workspace','page-size','page-info','previous-page','next-page','search','filter','refresh','logout'],ids=Object.fromEntries(names.map(n=>[n,new Element()])),sidebar=new Element('aside'),top=new Element('div'),subscriptions=new Element('button');sidebar.append(ids.list);ids.list.parentElement=sidebar;top.append(subscriptions);subscriptions.parentElement=top;ids['subscriptions-open']=subscriptions;ids.sidebar=sidebar;ids.top=top;ids.token.value='admin-token';ids.workspace.hidden=true;ids.workspace.dataset.collections='true';ids.filter.value='all';const app=createMeetingRouter(s,{adminToken:'admin-token'}),requests=[],context={document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag),body:new Element()},location:{href:'https://local/meeting-service/ui'},URL,setTimeout,clearTimeout,confirm:()=>true,fetch:(u,o)=>{const p=new URL(u).pathname.replace('/meeting-service','')+new URL(u).search;requests.push(p);return app.request(p,o)}};const html=await meetingUi({collectionsEnabled:true}).text();a.match(html,/data-collections="true"/);runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],context);return {ids,context,requests}}
-test('collection workbench keeps tabs, selection and scroll on refresh and downloads same source text',async t=>{const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();const id=await add(s,'a',1796000000);await add(s,'b',1796000061);const {ids,context,requests}=await ui(s);ids.list.scroller=new Element();ids.detail.scroller=new Element();await ids.load.click();a.match(ids.list.textContent,/2 段/);a.doesNotMatch(ids.list.textContent,new RegExp(id));await ids.list.children[0].children[1].click();const picker=ids.detail.children.find(x=>x.className==='choice-picker collection-picker');a.ok(picker);a.equal(picker.children[0].className,'choice-picker-trigger');a.equal(picker.children[1].className,'choice-picker-menu');a.equal(picker.children[1].hidden,true);await picker.children[0].click();a.equal(picker.children[1].hidden,false);a.equal(picker.children[0]['aria-expanded'],'true');const tabs=ids.detail.children.find(x=>x.className==='tabs');a.deepEqual(tabs.children.map(x=>x.textContent),['会议转录 1','会议转录 2','会议纪要']);await tabs.children[1].click();ids.detail.scroller.scrollTop=270;ids.list.scroller.scrollTop=95;await context.load(true);a.equal(ids.detail.scroller.scrollTop,270);a.equal(ids.list.scroller.scrollTop,95);const panels=ids.detail.children.find(x=>x.className==='detail-columns');a.equal(panels.children[0].hidden,true);a.equal(panels.children[1].hidden,false);a.match(panels.children[1].textContent,/原文/);a.ok(requests.some(x=>x.startsWith('/admin/collections?')))});
+async function ui(s){const names=['token','status','list','detail','more','load','pending','workspace','page-size','page-info','previous-page','next-page','search','filter','refresh','logout'],ids=Object.fromEntries(names.map(n=>[n,new Element()])),sidebar=new Element('aside'),top=new Element('div'),subscriptions=new Element('button'),docListeners={};sidebar.append(ids.list);ids.list.parentElement=sidebar;top.append(subscriptions);subscriptions.parentElement=top;ids['subscriptions-open']=subscriptions;ids.sidebar=sidebar;ids.top=top;ids.token.value='admin-token';ids.workspace.hidden=true;ids.workspace.dataset.collections='true';ids.filter.value='all';const roots=()=>[ids.sidebar,ids.detail,context.document.body];const app=createMeetingRouter(s,{adminToken:'admin-token'}),requests=[],context={document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag),body:new Element(),addEventListener:(n,fn)=>{(docListeners[n]??=[]).push(fn)},dispatch:(n,e)=>(docListeners[n]??[]).forEach(fn=>fn(e)),querySelectorAll:sel=>roots().flatMap(r=>r.querySelectorAll(sel))},location:{href:'https://local/meeting-service/ui'},URL,setTimeout,clearTimeout,confirm:()=>true,fetch:(u,o)=>{const p=new URL(u).pathname.replace('/meeting-service','')+new URL(u).search;requests.push(p);return app.request(p,o)}};const html=await meetingUi({collectionsEnabled:true}).text();a.match(html,/data-collections="true"/);runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],context);return {ids,context,requests}}
+test('collection workbench keeps tabs, selection and scroll on refresh and downloads same source text',async t=>{const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();const id=await add(s,'a',1796000000);await add(s,'b',1796000061);const {ids,context,requests}=await ui(s);ids.list.scroller=new Element();ids.detail.scroller=new Element();await ids.load.click();a.match(ids.list.textContent,/2 段/);a.doesNotMatch(ids.list.textContent,new RegExp(id));await ids.list.children[0].children[1].click();const tabs=ids.detail.children.find(x=>x.className==='tabs collection-tabs');a.deepEqual(tabs.children.map(x=>x.textContent),['会议转录 1','会议转录 2','会议纪要']);await tabs.children[1].click();ids.detail.scroller.scrollTop=270;ids.list.scroller.scrollTop=95;await context.load(true);a.equal(ids.detail.scroller.scrollTop,270);a.equal(ids.list.scroller.scrollTop,95);const panels=ids.detail.children.find(x=>x.className==='detail-columns');a.equal(panels.children[0].hidden,true);a.equal(panels.children[1].hidden,false);a.match(panels.children[1].textContent,/原文/);a.ok(requests.some(x=>x.startsWith('/admin/collections?')))});
 test('new version does not overwrite dirty editor and saved historical draft stays on original revision',async t=>{const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();const id=await add(s,'a',1796000000),{ids,context}=await ui(s);await ids.load.click();await ids.list.children[0].children[1].click();await descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent==='编辑纪要').click();const editor=descendants(ids.detail).find(x=>x.tag==='textarea');editor.value='人工逐字保留\n\n  空白';editor.listeners.input();await add(s,'b',1796000061);await context.load(true);a.equal(descendants(ids.detail).find(x=>x.tag==='textarea'),editor);await descendants(ids.detail).find(x=>x.tag==='button'&&x.textContent==='保存修改').click();a.equal(s.collections.detail(id,{revision:1}).minutesMarkdown,'人工逐字保留\n\n  空白');a.equal(s.collections.detail(id).revision,2);a.doesNotMatch(s.collections.detail(id).minutesMarkdown,/人工逐字保留/)});
 test('clicking edit again preserves the open draft and scroll position',async t=>{
  const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();await add(s,'a',1796000000);
@@ -206,4 +207,63 @@ test('member details show observed and estimated ends and preview uses the serve
  a.match(ids.detail.textContent,/本版本会话跨度：380s（设备会话时间）/);a.doesNotMatch(ids.detail.textContent,/会话跨度：460s/);
  const histPanels=ids.detail.children.find(x=>x.className==='detail-columns');
  a.match(histPanels.children[0].textContent,/原文/);a.match(histPanels.children[1].textContent,/当前历史版本未覆盖此段/);
+});
+test('version picker reuses choice-picker interactions and checks active option',async t=>{
+ const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();await add(s,'a',1796000000);await add(s,'b',1796000061);
+ const {ids,context}=await ui(s);
+ // Mount a sibling sidebar choice-picker to verify mutual exclusion.
+ const otherPicker=new Element('div'),otherTrigger=new Element('button'),otherMenu=new Element('div');
+ otherPicker.className='choice-picker';otherTrigger.className='choice-picker-trigger';otherMenu.role='menu';otherMenu.hidden=false;otherPicker.append(otherTrigger,otherMenu);ids.sidebar.append(otherPicker);
+ await ids.load.click();await ids.list.children[0].children[1].click();
+ const picker=ids.detail.children.find(x=>x.className==='choice-picker collection-picker'),trigger=picker.children[0],menu=picker.children[1];
+ a.equal(trigger['aria-label'],'选择版本');a.equal(menu.hidden,true);a.equal(menu.children[0]['aria-checked'],'true');a.equal(menu.children[1]['aria-checked'],'false');
+ // Opening version picker closes sibling sidebar picker; Escape closes and refocuses trigger.
+ await trigger.click();a.equal(menu.hidden,false);a.equal(trigger['aria-expanded'],'true');a.equal(otherMenu.hidden,true);a.equal(otherTrigger['aria-expanded'],'false');
+ picker.listeners.keydown({key:'Escape'});a.equal(menu.hidden,true);a.equal(trigger['aria-expanded'],'false');a.equal(trigger.focused,true);
+ // Clicking outside closes menu.
+ await trigger.click();a.equal(menu.hidden,false);context.document.dispatch('click',{target:new Element('div')});a.equal(menu.hidden,true);
+ // Selecting version 1 closes menu and moves aria-checked to version 1.
+ await trigger.click();await menu.children.find(x=>x.textContent==='版本 1 · 1 段').click();
+ const updatedMenu=ids.detail.children.find(x=>x.className==='choice-picker collection-picker').children[1];
+ a.equal(updatedMenu.hidden,true);a.equal(updatedMenu.children[0]['aria-checked'],'false');a.equal(updatedMenu.children.find(x=>x.textContent==='版本 1 · 1 段')['aria-checked'],'true');
+});
+test('transcript tabs separate per-segment content, keep single-segment unchanged, and ignore unverified live transcripts',async t=>{
+ const {store:s}=collectionFixture(t);s.db.prepare("UPDATE service_metadata SET value='on' WHERE key='collections_mode'").run();
+ const segAdapters=text=>({asr:async()=>text,collectionMinutes:adapters.collectionMinutes});
+ addAudioSource(s,'solo',{start:1796000000});await processOne(s,'solo','queued',segAdapters('单段内容'));await processCollectionOne(s,s.collections.forRecording('solo').id,segAdapters('单段内容'));
+ addAudioSource(s,'p1',{start:1796100000});await processOne(s,'p1','queued',segAdapters('第一段内容'));const cid=s.collections.forRecording('p1').id;await processCollectionOne(s,cid,segAdapters('第一段内容'));
+ addAudioSource(s,'p2',{start:1796100061});await processOne(s,'p2','queued',segAdapters('第二段内容'));await processCollectionOne(s,cid,segAdapters('第二段内容'));
+ // Add an unverified live transcript on a 3rd segment (mismatched transcript_versions) — must not leak.
+ addAudioSource(s,'p3',{start:1796100122});s.collections.setDuration('p3',1);s.collections.reconcileOwner('device');
+ s.db.prepare("UPDATE meetings SET transcript=? WHERE id='p3'").run(JSON.stringify({versionId:'unverified',segments:[{id:'s0',text:'未校验脏数据'}]}));
+ const {ids,context}=await ui(s);await ids.load.click();
+ // Single-segment keeps ['会议转录', '会议纪要']; adding a 2nd segment keeps viewing the same recording after refresh.
+ const soloBtn=descendants(ids.list).find(x=>x['data-meeting-id']===s.collections.forRecording('solo').id);
+ await soloBtn.click();
+ const soloTabs=ids.detail.children.find(x=>x.className==='tabs');
+ a.deepEqual(soloTabs.children.map(x=>x.textContent),['会议转录','会议纪要']);
+ await soloTabs.children[0].click();
+ addAudioSource(s,'solo2',{start:1796000061});await processOne(s,'solo2','queued',segAdapters('单段追加内容'));await processCollectionOne(s,s.collections.forRecording('solo').id,segAdapters('单段追加内容'));
+ await context.load(true);
+ const grownTabs=ids.detail.children.find(x=>x.className==='tabs collection-tabs'),grownPanels=ids.detail.children.find(x=>x.className==='detail-columns');
+ a.equal(grownTabs.children[0].className,'active');a.equal(grownPanels.children[0].hidden,false);a.match(grownPanels.children[0].textContent,/单段内容/);
+ // Multi-segment isolates each segment transcript and hides unverified p3.
+ const multiBtn=descendants(ids.list).find(x=>x['data-meeting-id']===cid);
+ await multiBtn.click();
+ const multiTabs=ids.detail.children.find(x=>x.className==='tabs collection-tabs'),multiPanels=ids.detail.children.find(x=>x.className==='detail-columns');
+ a.deepEqual(multiTabs.children.map(x=>x.textContent),['会议转录 1','会议转录 2','会议转录 3','会议纪要']);
+ a.match(multiPanels.children[0].textContent,/第一段内容/);a.doesNotMatch(multiPanels.children[0].textContent,/第二段内容/);
+ a.match(multiPanels.children[1].textContent,/第二段内容/);a.doesNotMatch(multiPanels.children[1].textContent,/第一段内容/);
+ a.doesNotMatch(multiPanels.children[2].textContent,/未校验脏数据/);a.match(multiPanels.children[2].textContent,/等待转录及累计版本完成/);
+ // Inserting an earlier recording while viewing p2 keeps p2 selected (now tab 3) instead of showing p1.
+ await multiTabs.children[1].click();
+ addAudioSource(s,'p0',{start:1796099939});await processOne(s,'p0','queued',segAdapters('更早插入内容'));await processCollectionOne(s,cid,segAdapters('更早插入内容'));
+ await context.load(true);
+ const shiftedTabs=ids.detail.children.find(x=>x.className==='tabs collection-tabs'),shiftedPanels=ids.detail.children.find(x=>x.className==='detail-columns');
+ a.equal(shiftedTabs.children[2].className,'active');a.equal(shiftedPanels.children[2].hidden,false);a.match(shiftedPanels.children[2].textContent,/第二段内容/);
+ // Removing segment p3 while viewing it falls back cleanly to 会议纪要.
+ await shiftedTabs.children[3].click();a.equal(shiftedPanels.children[3].hidden,false);
+ s.adminDelete('p3');await context.load(true);
+ const afterTabs=ids.detail.children.find(x=>x.className==='tabs collection-tabs');
+ a.equal(afterTabs.children.at(-1).className,'active');
 });
