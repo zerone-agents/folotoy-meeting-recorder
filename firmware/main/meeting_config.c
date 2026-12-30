@@ -79,12 +79,13 @@ static void clear_json_values(cJSON *root)
         }
     }
 }
-bool meeting_config_parse(const uint8_t *json,size_t length,meeting_ca_validate validate_ca,void *ctx,meeting_config *out)
+bool meeting_config_parse_private(const uint8_t *json,size_t length,meeting_ca_validate validate_ca,void *ctx,meeting_config *candidate)
 {
-    if(!json||!length||length>MEETING_CONFIG_MAX_BYTES||!validate_ca||!out||!no_nul(json,length))return false;
+    meeting_config_clear(candidate);
+    if(!json||!length||length>MEETING_CONFIG_MAX_BYTES||!validate_ca||!candidate||!no_nul(json,length))return false;
     const char *end=NULL;cJSON *root=cJSON_ParseWithLengthOpts((const char *)json,length,&end,0);bool ok=false;
-    meeting_config *candidate=calloc(1,sizeof(*candidate));int64_t n;uint8_t actual[32];
-    if(!root||!end||!candidate)goto done;
+    int64_t n;uint8_t actual[32];
+    if(!root||!end)goto done;
     while(end<(const char *)json+length&&(*end==' '||*end=='\n'||*end=='\r'||*end=='\t'))end++;
     if(end!=(const char *)json+length||!cJSON_IsObject(root))goto done;
     int64_t version=0;
@@ -104,12 +105,31 @@ bool meeting_config_parse(const uint8_t *json,size_t length,meeting_ca_validate 
     const cJSON *fingerprint=unique(root,"caSha256");
     if(!cJSON_IsString(fingerprint)||!fingerprint->valuestring||strlen(fingerprint->valuestring)!=64)goto done;
     for(unsigned i=0;i<32;i++){int a=digit(fingerprint->valuestring[i*2]),b=digit(fingerprint->valuestring[i*2+1]);if(a<0||b<0)goto done;candidate->ca_sha256[i]=(uint8_t)((a<<4)|b);}
-    if(!validate_ca(candidate->ca_pem,actual,ctx)||memcmp(actual,candidate->ca_sha256,32))goto done;
     if(!number(unique(root,"utc"),1735689600.0,4102444800.0,&candidate->utc)||
        !number(unique(root,"timezoneMinutes"),-720,840,&n))goto done;
-    candidate->timezone_minutes=(int16_t)n;*out=*candidate;ok=true;
+    candidate->timezone_minutes=(int16_t)n;
+    /* Release the JSON tree before the X.509 parser allocates its buffers. */
+    clear_json_values(root);
+    cJSON_Delete(root);
+    root=NULL;
+    if(!validate_ca(candidate->ca_pem,actual,ctx)||memcmp(actual,candidate->ca_sha256,32))goto done;
+    ok=true;
 done:
-    meeting_config_clear(candidate);free(candidate);if(root)clear_json_values(root);cJSON_Delete(root);return ok;
+    if(root){clear_json_values(root);cJSON_Delete(root);}
+    if(!ok)meeting_config_clear(candidate);
+    return ok;
+}
+
+bool meeting_config_parse(const uint8_t *json,size_t length,meeting_ca_validate validate_ca,void *ctx,meeting_config *out)
+{
+    if(!out)return false;
+    meeting_config *candidate=malloc(sizeof(*candidate));
+    if(!candidate)return false;
+    bool ok=meeting_config_parse_private(json,length,validate_ca,ctx,candidate);
+    if(ok)*out=*candidate;
+    meeting_config_clear(candidate);
+    free(candidate);
+    return ok;
 }
 
 static bool hex_field(const cJSON *root,const char *name,uint8_t *out,size_t len)

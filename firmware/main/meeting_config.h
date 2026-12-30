@@ -19,6 +19,8 @@ typedef bool (*meeting_ca_validate)(const char *pem,uint8_t fingerprint[32],void
 /* Revalidates a version 2 device/credential identity against its token. */
 bool meeting_config_revocation_identity_valid(const meeting_config *config);
 bool meeting_config_parse(const uint8_t *json,size_t length,meeting_ca_validate validate_ca,void *ctx,meeting_config *out);
+/* Exclusive scratch output only. Cleared on failure. Must not alias the input. */
+bool meeting_config_parse_private(const uint8_t *json,size_t length,meeting_ca_validate validate_ca,void *ctx,meeting_config *out);
 void meeting_config_clear(meeting_config *config);
 /* Only a service, never a replacement Wi-Fi configuration. Validate the
  * returned SEC1 point with meeting_time_public_key_valid before use. */

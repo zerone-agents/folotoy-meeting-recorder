@@ -54,7 +54,7 @@ static bool binding(meeting_migration_source *s,uint8_t *scratch,meeting_config 
     nvs_close(h);
     if(err!=ESP_OK || n<=12 || n>MEETING_CONFIG_RECORD_MAX || memcmp(scratch,"MCP1",4) ||
        le32(scratch+4)!=n-12 || le32(scratch+8)!=service_record_crc(scratch+12,n-12) ||
-       !meeting_config_parse(scratch+12,n-12,meeting_ca_validate_pem,NULL,config)) return false;
+       !meeting_config_parse_private(scratch+12,n-12,meeting_ca_validate_pem,NULL,config)) return false;
     s->version=config->device_id[0]?2:1;
     meeting_time_anchor_io io={0};
     meeting_time_anchor_session session={0};
