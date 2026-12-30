@@ -120,3 +120,33 @@ Wi‑Fi 批量导出、绑定与恢复出厂。
 
 请仅在自己拥有的硬件上、出于互通目的使用。soundcore 与 Anker 是其各自所有者的商标;
 本项目与它们无关。
+
+## 用 Agent 配置会议服务（固件 v0.1.6 起）
+
+中英文发布包均启用手动蓝牙配置，出厂不预置服务。会议服务需升级到 v0.1.26 或兼容版本。旧机升级保留原配置，首次换绑前仍需完成下方的旧机登记。地址、设备令牌、专用 CA 与校时公钥由绑定过程下发。没有服务时，已初始化的录音区可离线使用。录音区异常或缺失时停止写入，不能用普通启动流程格式化。
+
+1. 空白测试机需经独立初始化应用、屏幕确认及 USB 管理身份制备。工位使用 `tools/meeting_factory_init.py`，分别保存初始化记录和服务账本。旧机保留 NVS 和录音，用 `tools/meeting_service_station.py enroll` 核对设备、分区摘要和原管理代次。旧机不能走空白机流程。
+2. 在已持有该设备管理密钥和私有账本的 Mac 上激活 ESP-IDF 环境，安装 BLE 客户端依赖。设备空闲时用上下键进入「配置」，长按 OK 直到蓝牙显示等待连接。首次配网或换网都用下方的 `configure`，输入 2.4 GHz 网络密码。已有可用网络可跳过。
+3. 用 `bind` 指定 HTTPS 服务根地址、CA 文件和服务端设备 ID，按提示输入该服务管理员令牌。服务必须支持设备身份验证及签名校时。设备会暂时关闭蓝牙进行试连。Agent 重新连接后，只有结果 19 表示已提交。长按 OK 关闭蓝牙，检查 Wi-Fi 和服务域名。
+4. 操作中断时先运行 `status` 查看本机账本，再用 `resume` 对账。17 表示未结束，20 表示未提交，23 需要维护。不要用新操作覆盖未决尝试。更换域名重复绑定，解除绑定用 `clear`。旧服务清理由 `cleanup` 携带旧服务地址和 CA 完成。
+5. 未绑定及旧服务的录音留在本地。用 `recordings` 查看归属，核对后逐条执行 `migrate`。目标代次再次变更后需重新授权，旧端可能已有副本。
+
+在 firmware 目录运行。以下变量取自工位台账和目标服务，密码、密钥及令牌不用作命令行参数。
+
+```bash
+python3 tools/meeting_wifi_agent_client.py --store "$WIFI_DB" --device "$MANAGEMENT_ID" configure --ssid "$SSID"
+agent=(python3 tools/meeting_service_agent.py --store "$SERVICE_DB" --installation "$INSTALLATION_ID")
+"${agent[@]}" bind --origin "$ORIGIN" --ca "$CA_FILE" --remote-id "$REMOTE_DEVICE_ID"
+"${agent[@]}" status
+"${agent[@]}" recordings
+```
+
+仅在有对应操作时单独执行恢复、迁移或旧端清理。
+
+```bash
+"${agent[@]}" resume
+"${agent[@]}" migrate --recording-id "$FILE_ID" --source "$SOURCE" --target-generation "$GENERATION"
+"${agent[@]}" cleanup --origin "$OLD_ORIGIN" --ca "$OLD_CA_FILE"
+```
+
+`SOURCE` 取清单中的原代次、`unbound` 或 `unknown`。首次配网日志最多容纳 12 个历史失败 ID，耗尽时停止受理并要求维护。原型无法防止具有物理写权限的人整体回滚 Flash。详见[验证记录](../research/ble-meeting-service-acceptance.md)。

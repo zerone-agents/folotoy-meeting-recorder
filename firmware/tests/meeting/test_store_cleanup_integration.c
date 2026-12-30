@@ -60,6 +60,9 @@ static int remote_result,remote_calls;
 int meeting_cancel_request(const uint8_t id[16],const meeting_manifest *expected,const meeting_upload_transport *transport){assert(id&&expected&&transport&&expected->bytes==100);assert(expected->recorded_at_present&&expected->recorded_at==1800000000&&expected->time_trust==2);remote_calls++;assert(sc_store_begin(15,0)==ESP_ERR_INVALID_STATE);return remote_result;}
 void sc_store_test_simulate_reboot(void);
 static void write32(uint8_t *p,uint32_t n){for(unsigned i=0;i<4;i++)p[i]=(uint8_t)(n>>(8*i));}
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+bool meeting_service_install_verified(void){return true;}
+#endif
 int main(void)
 {
     char recdir[256],audio[256],index[256],pinned_audio[256];assert(mkdir(SC_STORE_BASE_PATH,0700)==0);
@@ -83,7 +86,35 @@ int main(void)
     assert(sc_store_cleanup_confirmed(7,not_cancelled,NULL)==MEETING_CLEANUP_ERROR&&access(audio,F_OK)==0);
     source=sc_store_upload_acquire(7);assert(source);meeting_manifest manifest;
     assert(sc_store_prepare_snapshot(7,&snapshot,not_cancelled,NULL)==ESP_OK);
-    assert(meeting_upload_manifest(source,&snapshot,&(meeting_recording_time){0},&manifest));assert(sc_store_confirm_upload(source,&snapshot,&manifest)==ESP_OK);
+    assert(meeting_upload_manifest(source,&snapshot,&(meeting_recording_time){0},&manifest));
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    uint8_t host[32]={1},upload[16]={4};
+    /* No automatic deletion from an unowned or offline recording. */
+    assert(sc_store_confirm_upload(source,&snapshot,&manifest)!=ESP_OK);
+    assert(meeting_destination_freeze(7,record.meeting_id));
+    meeting_destination_activate(1,host);
+    assert(sc_store_confirm_upload(source,&snapshot,&manifest)!=ESP_OK);
+    assert(meeting_destination_migrate(7,&snapshot,0,1,host,upload));
+    assert(sc_store_confirm_upload(source,&snapshot,&manifest)!=ESP_OK);
+    meeting_snapshot wire;
+    assert(meeting_destination_view(7,&snapshot,&wire));
+    assert(meeting_upload_manifest(source,&wire,&(meeting_recording_time){0},&manifest));
+    assert(sc_store_confirm_upload(source,&snapshot,&manifest)!=ESP_OK);
+    assert(meeting_destination_track(7,&wire,manifest.digest));
+    assert(sc_store_confirm_upload(source,&snapshot,&manifest)==ESP_OK);
+    assert(sc_store_upload_release(source)==ESP_OK);
+    meeting_destination_activate(2,host);
+    assert(sc_store_cleanup_confirmed(7,not_cancelled,NULL)==MEETING_CLEANUP_ERROR);
+    assert(!access(audio,F_OK));
+    /* Reopen the committed generation after a failed switch simulation. */
+    meeting_destination_activate(1,host);
+    assert(sc_store_cleanup_confirmed(7,not_cancelled,NULL)==MEETING_CLEANUP_DONE);
+    sc_store_test_simulate_reboot();assert(sc_store_init()==ESP_OK&&!sc_store_cleanup_recovery_failed());
+    assert(rmdir(recdir)==0&&rmdir(SC_STORE_BASE_PATH)==0);
+    return 0;
+#else
+    assert(sc_store_confirm_upload(source,&snapshot,&manifest)==ESP_OK);
+#endif
     assert(sc_store_upload_release(source)==ESP_OK);
     /* An unknown, CRC-valid snapshot alongside a known slot must not authorize cleanup. */
     entry *old_snapshot=find_entry(2,"m000000070");assert(old_snapshot && old_snapshot->length==MEETING_SNAPSHOT_SIZE);
@@ -254,9 +285,13 @@ int main(void)
     source=sc_store_upload_acquire(10);assert(source);
     assert(sc_store_prepare_snapshot(10,&snapshot,not_cancelled,NULL)==ESP_OK&&snapshot.reason==3);
     assert(sc_store_upload_release(source)==ESP_OK&&access(index,F_OK)==0);
+    /* R0 can be saved without a clock or a remote request and survives reboot. */
+    unsigned prior_online=online_calls;
+    int prior_remote=remote_calls;
     /* A successfully sealed user stop must stay distinct from interruption. */
     assert(sc_store_begin(11,0)==ESP_OK&&sc_store_append(frame,sizeof(frame))==ESP_OK&&sc_store_end(0,1)==ESP_OK);
     sc_store_test_simulate_reboot();assert(sc_store_init()==ESP_OK&&sc_store_ready());
+    assert(online_calls==prior_online&&remote_calls==prior_remote);
     source=sc_store_upload_acquire(11);assert(source);
     assert(sc_store_prepare_snapshot(11,&snapshot,not_cancelled,NULL)==ESP_OK&&snapshot.reason==0);
     assert(meeting_upload_manifest(source,&snapshot,&(meeting_recording_time){0},&manifest)&&manifest.reason==0);

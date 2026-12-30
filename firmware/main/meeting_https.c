@@ -1,4 +1,5 @@
 #include "meeting_https.h"
+#include "meeting_service_probe.h"
 #include "meeting_dns.h"
 #include "meeting_receipt_json.h"
 #include "esp_http_client.h"
@@ -151,6 +152,7 @@ static bool request_internal(void *ctx,const char *method,const char *path,const
   upload->open_started=esp_timer_get_time();
  }
  if(esp_http_client_open(client,(int)body_len)!=ESP_OK)goto done;
+    meeting_service_probe("upload TLS");
  stage="write";
  int64_t progress_deadline=deadline;
  if(upload) {

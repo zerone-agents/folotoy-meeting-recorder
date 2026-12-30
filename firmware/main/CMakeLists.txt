@@ -73,6 +73,7 @@ idf_component_register(
          "meeting_pairing_ble.c"
          "meeting_pairing_session.c"
          "meeting_config_fragments.c"
+         "meeting_service_budget.c"
          "meeting_config_protocol.c"
          "meeting_config_ble.c"
          "meeting_stack_lease.c"
@@ -126,7 +127,7 @@ idf_component_register(
          "sc_xfer.c"
     INCLUDE_DIRS "."
     REQUIRES bootloader_support bsp bt esp_event esp_hw_support esp_https_server esp_netif esp_timer esp_wifi
-             mbedtls nvs_flash json esp_http_client protocomm
+             mbedtls nvs_flash spi_flash esp_driver_usb_serial_jtag json esp_http_client protocomm
 )
 
 target_sources(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../assets/fonts/meeting_font_16.c")
@@ -137,4 +138,12 @@ target_sources(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../assets/fon
 if(CONFIG_MEETING_TLS_SMALL_RECORDS)
     target_sources(${COMPONENT_LIB} PRIVATE "meeting_tls_fragment.c")
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=mbedtls_ssl_config_defaults" "-Wl,-u,__wrap_mbedtls_ssl_config_defaults")
+endif()
+
+if(CONFIG_MEETING_SERVICE_EXPERIMENTAL)
+    target_sources(${COMPONENT_LIB} PRIVATE
+        meeting_service_boot.c meeting_service_boot_nvs.c
+        meeting_service_txn.c meeting_service_slots.c meeting_service_nvs.c
+        meeting_service_verify.c meeting_service_migration.c
+        meeting_service_station.c meeting_service_legacy.c meeting_service_device.c meeting_service_floor.c meeting_service_transport.c meeting_destination.c meeting_destination_command.c)
 endif()

@@ -1,3 +1,4 @@
+#define CONFIG_MEETING_SERVICE_EXPERIMENTAL 1
 #define time fake_time
 #include "../../main/meeting_network.c"
 #undef time
@@ -109,6 +110,9 @@ static void run_worker_iteration(void)
     task_fn(NULL);
     atomic_store(&s_enabled,true);
 }
+
+static int trial_calls;
+static void trial(void){assert(management_requested());trial_calls++;}
 
 static void test_recording_wifi(void)
 {
@@ -315,6 +319,11 @@ int main(void)
     atomic_store(&s_enabled,true);task_fn(NULL);
     assert(meeting_network_management_ready());
     atomic_store(&s_enabled,true);
+    assert(meeting_network_submit_trial(trial));
+    assert(!meeting_network_submit_trial(trial));
+    run_worker_iteration();
+    run_worker_iteration();
+    assert(trial_calls==1 && meeting_network_management_ready());
     fake_active=(meeting_wifi_slot){.generation=2,.ssid="new-wifi",.password="new-password",.request_id={1},.digest={2}};
     meeting_wifi_slots_io slot_io={.read_slot=read_active_slot,.read_pointer=read_active_pointer};
     strcpy(s_config.ssid,"wifi");strcpy(s_config.password,"12345678");
@@ -340,7 +349,11 @@ int main(void)
     /* Global shutdown waits until the management owner relinquishes STA. */
     atomic_store(&s_enabled,true);meeting_network_management_request();task_fn(NULL);
     atomic_store(&s_enabled,true);sta_running=1;release_management_on_stop_wait=1;
-    assert(meeting_network_stop_request());task_fn(NULL);
+    assert(meeting_network_submit_trial(trial));
+    assert(meeting_network_stop_request());
+    assert(!meeting_network_submit_trial(trial));
+    task_fn(NULL);
+    assert(trial_calls==2);
     assert(!release_management_on_stop_wait&&meeting_network_stop_complete());
     /* A stop requested inside an in-flight worker cancels it, retries radio
      * shutdown before wiping credentials, and only then reports complete. */
@@ -365,5 +378,17 @@ int main(void)
     assert(clock_sync_calls==3&&passes==before_pass+1);
     test_recording_wifi();
     test_continuation();
+    /* A committed Wi-Fi slot alone never schedules remote work, even at the recording limit. */
+    atomic_store(&s_enabled,false);atomic_store(&s_record_state,0);atomic_store(&s_management_state,0);
+    assert(meeting_network_activate_wifi_only(&cfg)==ESP_ERR_INVALID_ARG);
+    meeting_config only={.ssid="wifi",.password="12345678"};
+    assert(meeting_network_activate_wifi_only(&only)==ESP_OK&&meeting_network_wifi_only());
+    unsigned clean=resumed_cleanups,deletes=resumed_deletions,uploads=targeted_uploads;
+    int syncs=clock_sync_calls,sweeps=passes,joins=connects;
+    sta_running=0;ip=1;
+    assert(!meeting_network_continue_after_upload(12));
+    task_fn(NULL);
+    assert(connects==joins+1&&syncs==clock_sync_calls&&sweeps==passes&&clean==resumed_cleanups&&
+           deletes==resumed_deletions&&uploads==targeted_uploads);
     return 0;
 }

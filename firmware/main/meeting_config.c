@@ -111,3 +111,38 @@ bool meeting_config_parse(const uint8_t *json,size_t length,meeting_ca_validate 
 done:
     meeting_config_clear(candidate);free(candidate);if(root)clear_json_values(root);cJSON_Delete(root);return ok;
 }
+
+static bool hex_field(const cJSON *root,const char *name,uint8_t *out,size_t len)
+{
+    const cJSON *v=unique(root,name);
+    if(!cJSON_IsString(v)||!v->valuestring||strlen(v->valuestring)!=len*2)return false;
+    for(size_t i=0;i<len;i++){
+        int a=digit(v->valuestring[2*i]),b=digit(v->valuestring[2*i+1]);
+        if(a<0||b<0)return false;
+        out[i]=(uint8_t)(16*a+b);
+    }
+    return true;
+}
+
+bool meeting_service_parse(const uint8_t *data,size_t n,meeting_ca_validate validate,void *ctx,
+                           meeting_config *out,uint8_t key[65])
+{
+    if(!out||!key)return false;
+    meeting_config_clear(out);memset(key,0,65);
+    if(!data||!n||n>5080||!validate||!no_nul(data,n))return false;
+    const char *end=NULL;
+    cJSON *root=cJSON_ParseWithLengthOpts((const char *)data,n,&end,0);
+    uint8_t hash[32];
+    bool ok=cJSON_IsObject(root)&&end==(const char *)data+n&&cJSON_GetArraySize(root)==7&&
+        copy_string(unique(root,"origin"),out->origin,sizeof out->origin,9)&&origin_ok(out->origin)&&
+        copy_string(unique(root,"deviceId"),out->device_id,sizeof out->device_id,1)&&
+        copy_string(unique(root,"deviceToken"),out->device_token,sizeof out->device_token,32)&&
+        copy_string(unique(root,"credentialId"),out->credential_id,sizeof out->credential_id,64)&&
+        meeting_config_revocation_identity_valid(out)&&
+        copy_string(unique(root,"caPem"),out->ca_pem,sizeof out->ca_pem,1)&&
+        hex_field(root,"caSha256",out->ca_sha256,32)&&hex_field(root,"publicKey",key,65)&&key[0]==4&&
+        validate(out->ca_pem,hash,ctx)&&!memcmp(hash,out->ca_sha256,32);
+    clear_json_values(root);cJSON_Delete(root);
+    if(!ok){meeting_config_clear(out);memset(key,0,65);}
+    return ok;
+}

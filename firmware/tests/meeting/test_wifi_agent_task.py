@@ -24,3 +24,20 @@ async def main():
     async def unknown(packet):return 22
     assert await resume(pending,save,unknown)==22 and 'result' not in store
 asyncio.run(main())
+
+async def first_setup():
+    for state, opcode in ((25, 4), (26, 1), (23, None), (22, None)):
+        saved, sent = [], []
+        async def send(packet):
+            sent.append(packet)
+            if len(sent) == 1:
+                assert packet == b'MWC1\x05' + b'X' * 16 and not saved
+                return state
+            assert saved and packet[4] == opcode
+            return 17
+        result = await begin(b'X'*16, 'network', 'password', saved.append, send, discover=True)
+        assert result == (17 if opcode else 23)
+        assert len(sent) == (2 if opcode else 1)
+        assert 'password' not in str(saved)
+
+asyncio.run(first_setup())

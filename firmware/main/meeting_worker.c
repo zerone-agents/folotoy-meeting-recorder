@@ -1,6 +1,9 @@
 #include "meeting_worker.h"
 #include "meeting_runtime.h"
 #include "sc_store.h"
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+#include "meeting_destination.h"
+#endif
 #include "meeting_upload_activity.h"
 
 static bool config_valid(const meeting_online_config *config)
@@ -32,6 +35,10 @@ meeting_upload_result meeting_worker_upload_one(const meeting_online_config *con
 {
     if (!id || !config_valid(config)) return MEETING_UPLOAD_FAILED;
     if (!upload_ready(config)) return MEETING_UPLOAD_PAUSED;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    if(config->destination_generation!=meeting_destination_generation()||!meeting_destination_native(id))
+        return MEETING_UPLOAD_FAILED;
+#endif
     return upload_recording(config, id);
 }
 
@@ -53,6 +60,9 @@ meeting_worker_result meeting_worker_pass(const meeting_online_config *config, s
             uint32_t id = scratch[--n].file_id;
             if (!id || scratch[n].size == 0) continue;
 
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+            if(config->destination_generation!=meeting_destination_generation()||!meeting_destination_current(id))continue;
+#endif
             meeting_upload_result status = upload_recording(config, id);
             result.attempted++;
             if (status == MEETING_UPLOAD_PAUSED) {

@@ -23,3 +23,9 @@ meeting_delete_pass_result meeting_runtime_resume_deletions(const meeting_online
  * device. A later confirmation must be rechecked while creating the intent. */
 meeting_delete_visibility meeting_runtime_review_delete(uint32_t file_id);
 esp_err_t meeting_runtime_begin_delete(uint32_t file_id,meeting_delete_visibility reviewed);
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+/* Authenticated per-recording approval only. Compare both the immutable local
+ * identity and the content hash before making the new upload ID eligible. */
+bool meeting_runtime_migrate(uint32_t file_id,const uint8_t recording[16],const uint8_t source_hash[32],
+    uint64_t source,uint64_t generation,const uint8_t target[32],const uint8_t upload[16]);
+#endif

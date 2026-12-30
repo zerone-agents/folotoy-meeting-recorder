@@ -32,6 +32,8 @@ meeting_clock_view meeting_network_clock_view(int16_t *timezone_minutes);
  * cannot release; callers must not treat a timeout as successful shutdown.
  * The caller must separately serialize this operation with recording and
  * provisioning and arrange management preemption when needed. */
+/* Run a single service trial on the parked worker after BLE has stopped. */
+bool meeting_network_submit_trial(void (*trial)(void));
 bool meeting_network_stop_request(void);
 bool meeting_network_stop_complete(void);
 /* Wake the upload supervisor after a recording has been durably saved. */
@@ -67,3 +69,7 @@ bool meeting_network_apply_wifi_slot(const meeting_wifi_slots_io *slots,uint64_t
 meeting_network_state meeting_network_get_state(void);
 
 void meeting_network_target_ssid(char out[33]);
+
+/* Wi-Fi-only mode shares radio arbitration but cannot run service tasks. */
+bool meeting_network_wifi_only(void);
+esp_err_t meeting_network_activate_wifi_only(const meeting_config *config);

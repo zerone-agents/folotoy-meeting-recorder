@@ -17,3 +17,6 @@ typedef enum {MEETING_TIME_CLIENT_OK,MEETING_TIME_CLIENT_PAUSED,MEETING_TIME_CLI
  * state for the whole boot. No credential is passed to fetch. */
 meeting_time_client_result meeting_time_client_run(meeting_time_challenge *challenge,const char *https_origin,
  const meeting_time_anchor *anchor,const meeting_time_client_io *client,const meeting_clock_io *clock_io,meeting_clock *clock);
+/* Authenticates a fresh response without setting a clock or writing a floor. */
+meeting_time_client_result meeting_time_client_candidate(meeting_time_challenge *challenge,const char *https_origin,
+ const meeting_time_anchor *anchor,const meeting_time_client_io *client,int64_t *epoch);

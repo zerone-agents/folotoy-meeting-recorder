@@ -1,6 +1,9 @@
 #include "meeting_runtime.h"
 #include "esp_log.h"
 #include "sc_store.h"
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+#include "meeting_destination.h"
+#endif
 #include "meeting_deletion_store.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -70,6 +73,9 @@ meeting_delete_pass_result meeting_runtime_resume_deletions(const meeting_online
         if(meeting_arbitration_upload_cancelled(&arbitration))result.paused=true;
         else if(local!=ESP_OK)result.failed++;
         else if(config&&config->has_ip&&config->https.is_cancelled&&config->https.time_valid&&
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+                config->destination_generation==meeting_destination_generation()&&meeting_destination_current(id)&&
+#endif
                 config->has_ip(config->network_ctx)&&config->https.time_valid(config->https.cancel_ctx)){
             cancel_context ctx={.original=&config->https,.has_ip=config->has_ip,.network_ctx=config->network_ctx};meeting_https_config https=config->https;
             https.cancel_ctx=&ctx;https.is_cancelled=cancelled;https.time_valid=time_valid;
@@ -91,8 +97,21 @@ meeting_upload_result meeting_runtime_upload(uint32_t file_id,const meeting_onli
     if(!meeting_arbitration_upload_begin(&arbitration))return MEETING_UPLOAD_PAUSED;
     cancel_context ctx={.original=&config->https,.has_ip=config->has_ip,.network_ctx=config->network_ctx};meeting_online_config local=*config;
     local.https.cancel_ctx=&ctx;local.https.is_cancelled=cancelled;local.https.time_valid=time_valid;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    if(config->destination_generation!=meeting_destination_generation()||!meeting_destination_current(file_id)){
+        meeting_arbitration_upload_end(&arbitration);
+        return MEETING_UPLOAD_FAILED;
+    }
+    local.https.destination_file=file_id;
+#endif
     meeting_upload_result result=meeting_store_upload(file_id,&local);
     if(result==MEETING_UPLOAD_CONFIRMED){
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+        if(config->destination_generation!=meeting_destination_generation()||!meeting_destination_current(file_id)){
+            meeting_arbitration_upload_end(&arbitration);
+            return MEETING_UPLOAD_FAILED;
+        }
+#endif
         ESP_LOGI("meeting_upload","file %lu: verified receipt before cleanup",(unsigned long)file_id);
         meeting_cleanup_result cleaned=sc_store_cleanup_confirmed(file_id,cancelled,&ctx);
         if(cleaned==MEETING_CLEANUP_DONE)
@@ -103,3 +122,24 @@ meeting_upload_result meeting_runtime_upload(uint32_t file_id,const meeting_onli
     meeting_arbitration_upload_end(&arbitration);
     return result;
 }
+
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+#include <string.h>
+bool meeting_runtime_migrate(uint32_t id,const uint8_t recording[16],const uint8_t source_hash[32],
+    uint64_t source,uint64_t generation,const uint8_t target[32],const uint8_t upload[16])
+{
+    if(!id||!recording||!source_hash||!target||!upload||
+       !meeting_arbitration_upload_begin(&arbitration))return false;
+    FILE *file=sc_store_upload_acquire(id);
+    bool ok=false;
+    if(file){
+        meeting_snapshot snapshot;
+        ok=sc_store_prepare_snapshot(id,&snapshot,cleanup_cancelled,NULL)==ESP_OK&&
+           !memcmp(snapshot.meeting_id,recording,16)&&!memcmp(snapshot.source_sha256,source_hash,32)&&
+           !cleanup_cancelled(NULL)&&meeting_destination_migrate(id,&snapshot,source,generation,target,upload);
+        if(sc_store_upload_release(file)!=ESP_OK)ok=false;
+    }
+    meeting_arbitration_upload_end(&arbitration);
+    return ok;
+}
+#endif

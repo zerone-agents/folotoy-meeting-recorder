@@ -52,6 +52,9 @@ bool sc_store_has_empty_interrupted(void);
 size_t sc_store_list(sc_file_entry_t *out, size_t cap);
 size_t sc_store_list_range(size_t start,sc_file_entry_t *out,size_t cap);
 size_t sc_store_count(void);
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+bool sc_store_retained_bytes(size_t index,uint32_t *bytes);
+#endif
 bool sc_store_get(uint32_t file_id, sc_store_info_t *out);
 void sc_store_usage(uint32_t *total_kb, uint32_t *free_kb);
 

@@ -32,6 +32,10 @@ meeting_upload_result meeting_upload_session(FILE *source, const meeting_snapsho
                                                  &manifest, transport.cancelled, transport.ctx)) {
         return transport.cancelled(transport.ctx) ? MEETING_UPLOAD_PAUSED : MEETING_UPLOAD_FAILED;
     }
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    /* Persist the exact remote ID and projected digest before the first network write. */
+    if(!meeting_destination_track(config->destination_file,snapshot,manifest.digest))return MEETING_UPLOAD_FAILED;
+#endif
     SESSION_LOG("manifest ready");
     if (transport.cancelled(transport.ctx)) return MEETING_UPLOAD_PAUSED;
 

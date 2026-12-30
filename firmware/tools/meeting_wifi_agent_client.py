@@ -48,7 +48,7 @@ async def abandon_unknown(store, device_id, operation_id, send):
     return status
 
 
-async def switch_or_resume(store, device_id, ssid, password, send, new_id=lambda: secrets.token_bytes(16)):
+async def switch_or_resume(store, device_id, ssid, password, send, new_id=lambda: secrets.token_bytes(16), *, auto_setup=False):
     current = store.load(device_id)
     save = lambda task: store.save(device_id, task)
     if current is not None:
@@ -57,11 +57,11 @@ async def switch_or_resume(store, device_id, ssid, password, send, new_id=lambda
         return await resume(current, save, send)
     if ssid is None or password is None:
         raise ValueError('no saved operation to resume')
-    return await begin(new_id(), ssid, password, save, send)
+    return await begin(new_id(), ssid, password, save, send, discover=auto_setup)
 
 
 async def drive(store, device_id, ssid, password, send, report, sleep=asyncio.sleep,
-                new_id=lambda: secrets.token_bytes(16)):
+                new_id=lambda: secrets.token_bytes(16), *, auto_setup=False):
     """Submit once, then reconnect and query; never replay an uncertain write."""
     class TransportUnavailable(Exception):
         pass
@@ -75,7 +75,7 @@ async def drive(store, device_id, ssid, password, send, report, sleep=asyncio.sl
                 # transport proves that no management frame was attempted.
                 # A retry while querying or acknowledging a sent operation
                 # must not suggest that the operation has not been submitted.
-                report(None if packet[4]==1 else 'confirm_pending')
+                report(None if packet[4] in (1, 4, 5) else 'confirm_pending')
                 await sleep(2)
             except Exception as exc:
                 raise TransportUnavailable from exc
@@ -85,7 +85,7 @@ async def drive(store, device_id, ssid, password, send, report, sleep=asyncio.sl
     while True:
         try:
             result = await switch_or_resume(store, device_id, ssid if first else None,
-                                            password if first else None, guarded_send, new_id)
+                                            password if first else None, guarded_send, new_id, auto_setup=auto_setup)
             if result not in (19, 20) or result != reported_terminal:
                 report(result)
                 if result in (19, 20):
@@ -107,6 +107,9 @@ async def drive(store, device_id, ssid, password, send, report, sleep=asyncio.sl
             # A saved operation may have reached the device even when its
             # response was lost. Do not claim it was received or succeeded.
             report('confirm_pending' if pending else None)
+            if not pending:
+                await sleep(2)
+                continue
         first = False
         await sleep(2)
 
@@ -163,7 +166,7 @@ async def _cli(args):
             else:
                 print('未放弃：'+status_text(status), flush=True)
             return operation_exit_code(args.action, status)
-        if args.action == 'switch':
+        if args.action in ('switch', 'configure'):
             password = read_wifi_password(args.password_stdin)
             ssid = args.ssid
         else:
@@ -172,14 +175,15 @@ async def _cli(args):
         def report(result):
             if result != last[0]:
                 message = ('等待设备空闲或连接' if result is None else
-                           '结果待确认' if result == 'confirm_pending' else status_text(result))
+                           '结果待确认' if result == 'confirm_pending' else
+                           'Wi-Fi 设置失败，原配置未变' if result == 20 else status_text(result))
                 print(message, flush=True)
                 if result == 22:
                     pending = store.load(args.device)
                     if pending:
                         print('待查操作 ID：'+pending['operation_id'], flush=True)
                 last[0] = result
-        result = await drive(store, args.device, ssid, password, send, report)
+        result = await drive(store, args.device, ssid, password, send, report, auto_setup=args.action == 'configure')
         if result in (19, 20):
             print('结果已确认', flush=True)
         return operation_exit_code(args.action, result)
@@ -194,6 +198,9 @@ def main():
     switch = actions.add_parser('switch')
     switch.add_argument('--ssid', required=True)
     switch.add_argument('--password-stdin', action='store_true', help='read Wi-Fi password from standard input')
+    configure = actions.add_parser('configure', help='discover Wi-Fi state and set up or switch on experimental firmware')
+    configure.add_argument('--ssid', required=True)
+    configure.add_argument('--password-stdin', action='store_true')
     actions.add_parser('resume')
     abandon = actions.add_parser('abandon', help='explicitly abandon an unknown operation result')
     abandon.add_argument('--operation-id', required=True, help='exact pending operation ID')

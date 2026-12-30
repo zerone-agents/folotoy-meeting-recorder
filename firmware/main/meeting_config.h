@@ -20,3 +20,6 @@ typedef bool (*meeting_ca_validate)(const char *pem,uint8_t fingerprint[32],void
 bool meeting_config_revocation_identity_valid(const meeting_config *config);
 bool meeting_config_parse(const uint8_t *json,size_t length,meeting_ca_validate validate_ca,void *ctx,meeting_config *out);
 void meeting_config_clear(meeting_config *config);
+/* Only a service, never a replacement Wi-Fi configuration. Validate the
+ * returned SEC1 point with meeting_time_public_key_valid before use. */
+bool meeting_service_parse(const uint8_t *,size_t,meeting_ca_validate,void *,meeting_config *,uint8_t key[65]);

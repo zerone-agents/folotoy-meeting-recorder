@@ -1,6 +1,7 @@
 #include "meeting_config_ble.h"
 #include <assert.h>
 #include <stdlib.h>
+#include <string.h>
 
 static int held,valid=1;
 SemaphoreHandle_t xSemaphoreCreateMutex(void){return &held;}
@@ -68,6 +69,23 @@ int main(void)
     assert(request(&inbox,ack,sizeof ack)==0);
     meeting_config_ble_reset(&inbox);
     assert(request(&inbox,start,sizeof start)==0);
+    assert(request(&inbox,chunk,sizeof chunk)==0);
+    assert(request(&inbox,end,sizeof end)==0);
+    assert(meeting_config_ble_take(&inbox,copy,sizeof copy,&length,&token));
+    uint8_t receipt[109]="MSR1", *reply=NULL;
+    ssize_t n=0;
+    assert(!meeting_config_ble_reply(&inbox,token,receipt,sizeof receipt-1));
+    assert(meeting_config_ble_reply(&inbox,token,receipt,sizeof receipt));
+    assert(!meeting_config_ble_reply(&inbox,token,receipt,sizeof receipt));
+    assert(meeting_config_ble_handle(7,status,sizeof status,&reply,&n,&inbox)==ESP_OK);
+    assert(n==109&&!memcmp(reply,receipt,109));free(reply);
+    assert(request(&inbox,start,sizeof start)==1);
+    assert(!meeting_config_ble_acknowledged(&inbox,token));
+    assert(request(&inbox,ack,sizeof ack)==0);
+    assert(meeting_config_ble_acknowledged(&inbox,token));
+    assert(request(&inbox,status,sizeof status)==1);
+    assert(request(&inbox,start,sizeof start)==0);
+    assert(!meeting_config_ble_acknowledged(&inbox,token));
     held=1;assert(request(&inbox,chunk,sizeof chunk)==1);held=0;
     meeting_config_ble_destroy(&inbox);
     return 0;

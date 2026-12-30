@@ -1,6 +1,9 @@
 #include "meeting_wifi_operation.h"
 #include "meeting_wifi_slot_proof.h"
 #include "sdkconfig.h"
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+#include "meeting_service_boot.h"
+#endif
 #include <string.h>
 #if CONFIG_MEETING_SUPERVISED_TEST_LONG_WIFI_TRIAL || CONFIG_MEETING_SUPERVISED_TEST_COMMIT_HOLD
 #include "meeting_commission.h"
@@ -35,6 +38,10 @@ meeting_wifi_operation_result meeting_wifi_operation_restore_waiting(meeting_wif
  o->txn=t;o->slots=slots;o->generation=generation;o->request=t->record.request;o->state=MEETING_OP_READY;return o->state;
 }
 meeting_wifi_operation_result meeting_wifi_operation_start_trial(meeting_wifi_operation *o,const meeting_wifi_trial_io *radio,uint64_t now){
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+ if(o&&o->first&&o->first->pending&&o->state==MEETING_OP_READY)
+  return o->state=meeting_wifi_first_start(o->first,radio,now);
+#endif
  if(!o||!radio||o->state!=MEETING_OP_READY||!o->slots||!o->slots->read_slot)return MEETING_OP_STORAGE_ERROR;
  meeting_wifi_slot active={0},candidate={0};unsigned index;meeting_wifi_operation_result result=MEETING_OP_STORAGE_ERROR;
  if(meeting_wifi_slots_load(o->slots,&active,&index)!=MEETING_WIFI_SLOTS_OK||
@@ -58,6 +65,9 @@ done:
 meeting_wifi_operation_result meeting_wifi_operation_poll(meeting_wifi_operation *o,uint64_t now,bool record){
  if(!o)return MEETING_OP_STORAGE_ERROR;
  if(o->state!=MEETING_OP_RUNNING)return o->state;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+ if(o->first&&o->first->pending)return o->state=meeting_wifi_first_poll(o->first,now,record);
+#endif
  meeting_trial_result result=meeting_wifi_trial_poll(&o->trial,now,record);
  if(result==MEETING_TRIAL_RUNNING)return o->state;
  if(result==MEETING_TRIAL_INTERRUPTED||result==MEETING_TRIAL_TIMEOUT){

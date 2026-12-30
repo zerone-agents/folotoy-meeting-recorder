@@ -3,7 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "meeting_wifi_slots.h"
-typedef enum {MEETING_WIFI_COMMAND_SWITCH=1,MEETING_WIFI_COMMAND_QUERY=2,MEETING_WIFI_COMMAND_ACK=3} meeting_wifi_command_kind;
+typedef enum {MEETING_WIFI_COMMAND_SWITCH=1,MEETING_WIFI_COMMAND_QUERY=2,MEETING_WIFI_COMMAND_ACK=3,
+              MEETING_WIFI_COMMAND_FIRST=4, /* expected generation is always zero */
+              MEETING_WIFI_COMMAND_DISCOVER=5} meeting_wifi_command_kind;
 typedef struct {meeting_wifi_command_kind kind;uint8_t operation_id[16];char ssid[33],password[64];} meeting_wifi_command;
 /* Input must be a complete authenticated and decrypted session message.
  * Output contains credentials; caller must erase it after use. */

@@ -30,5 +30,11 @@ int main(void){
  assert(!meeting_time_proof_apply(&c,m,sizeof m,sig,sizeof sig,1100,verify,&f,&io,&clock)&&!f.sets&&!clock.trusted);
  nonce[0]++;message(m,nonce,origin,1800000001);assert(meeting_time_challenge_begin(&c,nonce,origin,1200));f.commit_ok=true;
  assert(meeting_time_proof_apply(&c,m,sizeof m,sig,sizeof sig,1300,verify,&f,&io,&clock)&&f.floor==1800000001&&f.sets==1&&clock.trusted);
+ nonce[0]++;message(m,nonce,origin,1800001234);
+ assert(meeting_time_challenge_begin(&c,nonce,origin,1400));
+ int64_t candidate=0;
+ assert(meeting_time_proof_candidate(&c,m,sizeof m,sig,sizeof sig,1500,verify,&f,&candidate));
+ assert(candidate==1800001234&&f.floor==1800000001&&f.sets==1&&!c.active);
+ assert(!meeting_time_proof_candidate(&c,m,sizeof m,sig,sizeof sig,1600,verify,&f,&candidate));
  return 0;
 }

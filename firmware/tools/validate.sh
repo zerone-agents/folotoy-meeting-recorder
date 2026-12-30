@@ -277,8 +277,9 @@ run_static_checks() {
     "${CC:-cc}" -D_POSIX_C_SOURCE=200809L -Dunlink=meeting_test_unlink -std=c11 -Wall -Wextra -Werror \
         -ffunction-sections -fdata-sections -Itests/meeting/stubs -Imain \
         -c main/meeting_cleanup_files.c -o "${test_dir}/meeting_cleanup_files.o"
+    for service_enabled in 0 1; do
     store_test_parent="$(mktemp -d /tmp/ms.XXXXXX)"
-    "${CC:-cc}" -D_POSIX_C_SOURCE=200809L -DSC_STORE_TEST "-DSC_STORE_BASE_PATH=\"${store_test_parent}/s\"" \
+    "${CC:-cc}" -D_POSIX_C_SOURCE=200809L -DSC_STORE_TEST "-DCONFIG_MEETING_SERVICE_EXPERIMENTAL=$service_enabled" main/meeting_destination.c "-DSC_STORE_BASE_PATH=\"${store_test_parent}/s\"" \
         -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Itests/meeting/stubs -Imain \
         -Icomponents/bsp/include tests/meeting/test_store_cleanup_integration.c main/sc_store.c main/sc_proto.c main/sc_ring.c main/meeting_create_file.c \
         main/meeting_record.c main/meeting_record_nvs.c main/meeting_snapshot.c main/meeting_snapshot_nvs.c \
@@ -289,6 +290,7 @@ run_static_checks() {
         -o "${test_dir}/test_meeting_store_cleanup_integration"
     "${test_dir}/test_meeting_store_cleanup_integration"
     rmdir "${store_test_parent}"
+    done
     bash tests/meeting/test_lfs_export.sh
     PYTHONDONTWRITEBYTECODE=1 python3 tests/meeting/test_device_export.py
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
@@ -323,6 +325,18 @@ run_static_checks() {
         tests/meeting/test_dns.c main/meeting_dns.c -o "${test_dir}/test_meeting_dns"
     "${test_dir}/test_meeting_dns"
     if [[ -n "${IDF_PATH:-}" && -f "${IDF_PATH}/components/json/cJSON/cJSON.c" ]]; then
+        bash tests/meeting/run_service_wire.sh "$test_dir"
+        local mbed="${IDF_PATH}/components/mbedtls/mbedtls"
+        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Wno-deprecated-declarations -Imain -Itests/meeting/service_transport_stubs \
+            -I"$mbed/include" -Itests/meeting/stubs -I"${IDF_PATH}/components/json/cJSON" \
+            tests/meeting/test_service_transport.c main/meeting_service_transport.c main/meeting_service_verify.c \
+            "${IDF_PATH}/components/json/cJSON/cJSON.c" -lm -o "${test_dir}/test_service_transport"
+        "${test_dir}/test_service_transport"
+        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain -Itests/meeting/service_legacy_stubs -I"$mbed/include" -Itests/meeting/stubs \
+            tests/meeting/test_service_legacy.c main/meeting_{service_legacy,service_slots,management_credential,agent_mgmt,time_anchor,deletion}.c \
+            "$mbed/library/sha256.c" -o "${test_dir}/test_service_legacy"
+        "${test_dir}/test_service_legacy"
+        if [[ "$(uname)" == Darwin ]]; then bash tests/meeting/idf_nvs_host/run.sh; fi
         "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain -I"${IDF_PATH}/components/json/cJSON" \
             tests/meeting/test_receipt_json.c main/meeting_receipt.c main/meeting_receipt_json.c \
             "${IDF_PATH}/components/json/cJSON/cJSON.c" -lm -o "${test_dir}/test_meeting_receipt_json"
@@ -467,6 +481,38 @@ run_static_checks() {
         tests/meeting/test_config_fragments.c main/meeting_config_fragments.c -o "${test_dir}/test_meeting_config_fragments"
     "${test_dir}/test_meeting_config_fragments"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/meeting/test_service_budget.c main/meeting_service_budget.c main/meeting_config_fragments.c -o "${test_dir}/test_service_budget"
+    "${test_dir}/test_service_budget"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Itests/meeting/stubs -Imain \
+        tests/meeting/test_service_floor.c main/meeting_service_floor.c main/meeting_clock_nvs.c main/meeting_clock.c -o "${test_dir}/test_service_floor"
+    "${test_dir}/test_service_floor"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -D_POSIX_C_SOURCE=200809L -Imain \
+        tests/meeting/test_destination.c main/meeting_destination.c -o "${test_dir}/test_destination"
+    "${test_dir}/test_destination"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/meeting/test_service_verify.c main/meeting_service_verify.c -o "${test_dir}/test_service_verify"
+    "${test_dir}/test_service_verify"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/meeting/test_service_boot.c main/meeting_service_boot.c main/meeting_wifi_command.c main/meeting_wifi_trial.c -o "${test_dir}/test_service_boot"
+    "${test_dir}/test_service_boot"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/meeting/test_service_txn.c main/meeting_service_txn.c main/meeting_service_slots.c main/meeting_service_budget.c -o "${test_dir}/test_service_txn"
+    "${test_dir}/test_service_txn"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/meeting/test_service_migration.c main/meeting_service_migration.c main/meeting_service_txn.c main/meeting_service_slots.c main/meeting_service_budget.c main/meeting_agent_mgmt.c main/meeting_management_credential.c -o "${test_dir}/test_service_migration"
+    "${test_dir}/test_service_migration"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -DCONFIG_MEETING_AGENT_MGMT_PROVISION=1 -Imain \
+        -Itests/meeting/service_station_stubs -Itests/meeting/stubs tests/meeting/test_service_station.c main/meeting_service_station.c -o "${test_dir}/test_service_station"
+    "${test_dir}/test_service_station"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -DCONFIG_MEETING_SERVICE_EXPERIMENTAL=1 -Itests/meeting/stubs -Imain \
+        tests/meeting/test_destination_command.c main/meeting_destination_command.c main/meeting_destination.c -o "${test_dir}/test_destination_command"
+    "${test_dir}/test_destination_command"
+    PYTHONDONTWRITEBYTECODE=1 python3 tests/meeting/test_service_station.py
+    PYTHONDONTWRITEBYTECODE=1 python3 tests/meeting/test_service_agent.py
+    PYTHONDONTWRITEBYTECODE=1 python3 tests/meeting/test_service_cleanup.py
+    PYTHONDONTWRITEBYTECODE=1 python3 tests/meeting/test_service_ledger.py
+    PYTHONDONTWRITEBYTECODE=1 python3 tests/meeting/test_meeting_factory_init.py
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/meeting/test_config_protocol.c main/meeting_config_fragments.c main/meeting_config_protocol.c \
         -o "${test_dir}/test_meeting_config_protocol"
     "${test_dir}/test_meeting_config_protocol"
@@ -532,6 +578,7 @@ run_static_checks() {
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_deep_sleep_contract.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_key_wake_contract.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_check_repo.py
+    PYTHONDONTWRITEBYTECODE=1 python3 tests/meeting/test_release_defaults.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_verify_firmware.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_archive_firmware.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_install_passport_skills.py
@@ -555,6 +602,9 @@ run_firmware_checks() (
     fi
     SDKCONFIG_DEFAULTS="${repo_root}/sdkconfig.defaults${MEETING_EXTRA_SDKCONFIG_DEFAULTS:+;$MEETING_EXTRA_SDKCONFIG_DEFAULTS}" \
         idf.py -B "${validation_build_dir}" "${configure_args[@]}" build
+    if [[ -n "${MEETING_FIRMWARE_VERSION:-}" ]]; then
+        python3 tools/check_meeting_release.py "${validation_build_dir}"
+    fi
     idf.py -B "${validation_build_dir}" merge-bin \
         -o "${validation_build_dir}/FoloToy-AI-Passport-full.bin"
     python3 tools/verify_firmware.py "${validation_build_dir}"

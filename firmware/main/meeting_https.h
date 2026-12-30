@@ -1,4 +1,10 @@
 #pragma once
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+#include "meeting_destination.h"
+#endif
 #include "meeting_upload_protocol.h"
 /* Inputs must remain valid for the whole request. CA is a PEM trust anchor.
  * time_valid must reflect a securely established clock, not unauthenticated SNTP. */
@@ -14,6 +20,9 @@ typedef struct {
  uint64_t activity_generation; /* zero when no upload activity is observed */
  char tls_hostname[181]; /* owned by this session, retained by TLS transport */
  bool file_route_unavailable; /* only an unmarked 404/405 from the full audio route */
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+ uint32_t destination_file;
+#endif
 } meeting_https_config;
 void meeting_https_close(meeting_https_config *config);
 bool meeting_https_bind(meeting_https_config *config, meeting_upload_transport *out);

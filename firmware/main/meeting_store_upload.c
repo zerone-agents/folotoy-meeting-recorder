@@ -1,5 +1,8 @@
 #include "meeting_store_upload.h"
 #include "sc_store.h"
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+#include "meeting_destination.h"
+#endif
 #include "esp_log.h"
 #include "sdkconfig.h"
 #if CONFIG_MEETING_SUPERVISED_TEST_REPLAY_UPLOAD
@@ -61,7 +64,14 @@ meeting_upload_result meeting_store_upload(uint32_t file_id,
         if (status==SC_CONFIRMATION_PRESENT) result=MEETING_UPLOAD_CONFIRMED;
         else if (status==SC_CONFIRMATION_ABSENT) {
             ESP_LOGI(TAG,"file %lu: preparing upload session",(unsigned long)file_id);
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+            meeting_snapshot wire;
+            if(config->destination_generation==meeting_destination_generation()&&
+               config->https.destination_file==file_id&&meeting_destination_view(file_id,&snapshot,&wire))
+                result=meeting_online_session(source,&wire,&time,config,&manifest);
+#else
             result = meeting_online_session(source, &snapshot, &time, config, &manifest);
+#endif
             if(result==MEETING_UPLOAD_FAILED)ESP_LOGW(TAG,"file %lu: remote session failed",(unsigned long)file_id);
             if (result == MEETING_UPLOAD_CONFIRMED && sc_store_confirm_upload(source, &snapshot, &manifest) != ESP_OK)
                 result = MEETING_UPLOAD_FAILED;
