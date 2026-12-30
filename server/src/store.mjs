@@ -17,9 +17,72 @@ const receipt = m => ({count:m.chunks,bytes:m.bytes,digest:m.digest,reason:m.rea
 const MAX_NEW_CHUNKS=8192,MAX_PENDING_MEETINGS=64;
 export const MAX_WHOLE_AUDIO_BYTES = 5 * 1024 * 1024;
 const DEVICE_CHUNK_BYTES = 4096;
-const validId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(id);
+export const validId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(id);
 export class StoreError extends Error { constructor(code) { super(code); this.code = code; } }
 const fail = (code) => { throw new StoreError(code); };
+
+// These tables are append-only. Keep independent counts to detect a missing
+// tail even when the older content backup predates the affected operations.
+const ledgerTables=['device_operations','revocation_events','device_credentials','revoked_tokens'];
+// A partially removed ledger is never an older schema.
+export function hasDeviceLedger(db){
+  const marker=db.prepare('SELECT 1 FROM service_metadata WHERE key=?');
+  const schema=db.prepare('SELECT 1 FROM sqlite_master WHERE name=?');
+  return Boolean(schema.get('device_operations') ||
+    ledgerTables.some(table=>marker.get(table+'_count')||schema.get('count_'+table)));
+}
+
+function initializeDeviceLedger(db){
+  const marker=db.prepare("SELECT 1 FROM service_metadata WHERE key='device_operations_count'").get();
+  const existing=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='device_operations'").get();
+  if(Boolean(marker)!==Boolean(existing)||(!marker&&hasDeviceLedger(db)))throw Error('invalid_device_ledger');
+  if(!marker){
+    db.exec(`CREATE TABLE device_operations (
+      kind TEXT NOT NULL, operation_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+      device_id TEXT NOT NULL, credential_id TEXT NOT NULL, upload_id TEXT, result TEXT,
+      PRIMARY KEY(kind,operation_id),
+      CHECK((kind='issue' AND upload_id IS NULL AND result IS NULL) OR
+        (kind='cancel' AND upload_id IS NOT NULL AND result IS NOT NULL AND result IN ('cancelled','deleted','committed')))
+    )`);
+    for(const table of ledgerTables){
+      db.exec(`INSERT INTO service_metadata(key,value) SELECT '${table}_count',COUNT(*) FROM ${table}`);
+    }
+  }
+  for(const table of ledgerTables){
+    db.exec(`CREATE TRIGGER IF NOT EXISTS count_${table} AFTER INSERT ON ${table} BEGIN
+          UPDATE service_metadata SET value=value+1 WHERE key='${table}_count';
+        END`);
+  }
+  validateDeviceLedger(db);
+}
+
+export function validateDeviceLedger(db){
+  for(const table of ledgerTables){
+    const marker=db.prepare('SELECT value FROM service_metadata WHERE key=?').get(table+'_count');
+    if(!marker||!db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=? AND tbl_name=?").get('count_'+table,table)
+      ||marker.value!==String(db.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n))throw Error('invalid_device_ledger');
+  }
+  const mismatch=db.prepare(`SELECT 1 FROM devices d
+    LEFT JOIN device_credentials c ON c.token_hash=d.token_hash AND c.device_id=d.id
+    LEFT JOIN revoked_tokens r ON r.token_hash=d.token_hash
+    WHERE c.token_hash IS NULL OR d.revoked!=(r.token_hash IS NOT NULL)
+    UNION ALL SELECT 1 FROM device_credentials c
+    LEFT JOIN devices d ON d.id=c.device_id
+    LEFT JOIN revoked_tokens r ON r.token_hash=c.token_hash
+    WHERE d.id IS NULL OR (d.token_hash!=c.token_hash AND r.token_hash IS NULL)
+    UNION ALL SELECT 1 FROM revocation_events e
+    LEFT JOIN device_credentials c ON c.token_hash=e.credential_id AND c.device_id=e.device_id
+    LEFT JOIN revoked_tokens r ON r.token_hash=e.credential_id
+    WHERE c.token_hash IS NULL OR r.token_hash IS NULL
+    UNION ALL SELECT 1 FROM device_operations o
+    LEFT JOIN device_credentials c ON c.token_hash=o.credential_id AND c.device_id=o.device_id
+    LEFT JOIN meetings m ON m.id=o.upload_id
+    WHERE c.token_hash IS NULL OR (o.kind='cancel' AND
+      (m.id IS NULL OR m.owner!=o.device_id OR m.state='uploading' OR
+       (m.state NOT IN ('deleted','deleting') AND o.result!=CASE WHEN m.state='cancelled' THEN 'cancelled' ELSE 'committed' END)))
+    LIMIT 1`).get();
+  if(mismatch)throw Error('invalid_device_ledger');
+}
 
 /** SQLite owns both chunk bytes and task metadata, so confirmation is atomic. */
 export class MeetingStore {
@@ -54,6 +117,7 @@ export class MeetingStore {
     if(!columns.has('chunk_limit'))this.db.exec('ALTER TABLE meetings ADD COLUMN chunk_limit INTEGER NOT NULL DEFAULT 100000');
     if(!this.db.prepare('PRAGMA table_info(revocation_events)').all().some(c=>c.name==='actor_id'))this.db.exec('ALTER TABLE revocation_events ADD COLUMN actor_id TEXT');
     this.db.exec('INSERT OR IGNORE INTO device_credentials(token_hash,device_id) SELECT token_hash,id FROM devices');
+    try{this.tx(initializeDeviceLedger)}catch(error){this.db.close();throw error}
     // Upgrade older tombstones to retain only identifiers and fencing state.
     this.db.exec("UPDATE meetings SET reason=NULL,chunks=NULL,bytes=NULL,digest=NULL,recorded_at=NULL,ended_at=NULL,time_trust='uncalibrated',completed_at=NULL,transcript=NULL,minutes=NULL,attempts=0,last_error=NULL,failed_stage=NULL,retry_at=0 WHERE state='deleted' AND (reason IS NOT NULL OR chunks IS NOT NULL OR bytes IS NOT NULL OR digest IS NOT NULL OR recorded_at IS NOT NULL OR ended_at IS NOT NULL OR time_trust!='uncalibrated' OR completed_at IS NOT NULL OR transcript IS NOT NULL OR minutes IS NOT NULL OR attempts!=0 OR last_error IS NOT NULL OR failed_stage IS NOT NULL OR retry_at!=0)");
     this.tx(()=>{
@@ -155,7 +219,18 @@ export class MeetingStore {
   tx(fn) { return lifecycleTransaction(this.db,this.retentionSeconds,fn); }
   live(ids,fn) { if(inLifecycleTransaction(this.db)){const now=checkLiveInputsInTx(this.db,ids);return fn(this.db,now)}return withLiveInputs(this.db,ids,this.retentionSeconds,fn); }
 
-  registerDevice(id, token) { if(!validId(id) || typeof token!=='string' || token.length<32 || token.length>512) fail('invalid'); return this.tx(()=>{const digest=hash(Buffer.from(token));if(this.db.prepare('SELECT 1 FROM revoked_tokens WHERE token_hash=?').get(digest)) fail('conflict');const prior=this.db.prepare('SELECT revoked FROM devices WHERE id=?').get(id);if(prior && !prior.revoked)fail('conflict');if(prior)this.db.prepare('UPDATE devices SET token_hash=?,revoked=0 WHERE id=?').run(digest,id);else this.db.prepare('INSERT INTO devices(id,token_hash,revoked) VALUES(?,?,0)').run(id,digest);this.db.prepare('INSERT INTO device_credentials(token_hash,device_id) VALUES(?,?)').run(digest,id);}); }
+  registerDevice(id,token) {
+    if(!validId(id)||typeof token!=='string'||token.length<32||token.length>512)fail('invalid');
+    return this.tx(()=>this.registerDeviceInTx(id,hash(token)));
+  }
+  registerDeviceInTx(id,digest) {
+    if(this.db.prepare('SELECT 1 FROM revoked_tokens WHERE token_hash=? UNION ALL SELECT 1 FROM device_credentials WHERE token_hash=?').get(digest,digest))fail('conflict');
+    const prior=this.db.prepare('SELECT revoked FROM devices WHERE id=?').get(id);
+    if(prior&&!prior.revoked)fail('conflict');
+    if(prior)this.db.prepare('UPDATE devices SET token_hash=?,revoked=0 WHERE id=?').run(digest,id);
+    else this.db.prepare('INSERT INTO devices(id,token_hash,revoked) VALUES(?,?,0)').run(id,digest);
+    this.db.prepare('INSERT INTO device_credentials(token_hash,device_id) VALUES(?,?)').run(digest,id);
+  }
   revocationEvents(id) { this.deviceStatus(id);return this.db.prepare('SELECT event_id AS eventId,credential_id AS credentialId,created_at AS createdAt,actor_id AS actorId FROM revocation_events WHERE device_id=? ORDER BY rowid DESC LIMIT 100').all(id); }
   deviceStatus(id) { const row=this.db.prepare('SELECT id,token_hash AS credentialId,revoked FROM devices WHERE id=?').get(id);if(!row)fail('not_found');return {...row,revoked:Boolean(row.revoked)}; }
   authenticate(token) { if(typeof token!=='string' || !token || token.length>512) return null; return this.db.prepare('SELECT id FROM devices WHERE token_hash=? AND revoked=0').get(hash(Buffer.from(token)))?.id ?? null; }
@@ -286,7 +361,32 @@ export class MeetingStore {
       return {id, state: 'queued', committed: true, manifest: receipt(saved)};
     });
   }
-  cancel(owner,id,token,validateAudio) { if(!validId(owner)||!validId(id))fail('invalid');return this.tx(()=>{this.authorize(owner,token);const existing=this.db.prepare('SELECT * FROM meetings WHERE id=?').get(id);if(!existing){this.db.prepare("INSERT INTO meetings(id,owner,state,chunk_limit) VALUES(?,?,'cancelled',?)").run(id,owner,MAX_NEW_CHUNKS);return {state:'cancelled'};}const m=this.owned(owner,id); if(m.state==='cancelled'){if(this.db.prepare('SELECT 1 FROM chunks WHERE meeting_id=? LIMIT 1').get(id))fail('deletion_incomplete');return {state:'cancelled'};} if(m.state!=='uploading'){const audio=this.checkedAudio(id,m);if(validateAudio)validateAudio(audio);return {id:m.id,state:'committed',committed:true,manifest:receipt(m)};} this.db.prepare('DELETE FROM chunks WHERE meeting_id=?').run(id);if(this.db.prepare('SELECT 1 FROM chunks WHERE meeting_id=? LIMIT 1').get(id))fail('deletion_incomplete');const changed=this.db.prepare("UPDATE meetings SET state='cancelled' WHERE id=? AND state='uploading'").run(id);if(changed.changes!==1)fail('deletion_incomplete');return {state:'cancelled'};}); }
+  cancel(owner,id,token,validateAudio) {
+    if(!validId(owner)||!validId(id))fail('invalid');
+    return this.tx(()=>{
+      this.authorize(owner,token);
+      return this.cancelInTx(owner,id,validateAudio);
+    });
+  }
+  cancelInTx(owner,id,validateAudio) {
+    const m=this.db.prepare('SELECT * FROM meetings WHERE id=?').get(id);
+    if(!m){
+      this.db.prepare("INSERT INTO meetings(id,owner,state,chunk_limit) VALUES(?,?,'cancelled',?)").run(id,owner,MAX_NEW_CHUNKS);
+      return {state:'cancelled'};
+    }
+    if(m.owner!==owner||['deleted','deleting'].includes(m.state))fail('not_found');
+    if(m.state==='uploading'){
+      this.db.prepare('DELETE FROM chunks WHERE meeting_id=?').run(id);
+      const changed=this.db.prepare("UPDATE meetings SET state='cancelled' WHERE id=? AND state='uploading'").run(id);
+      if(changed.changes!==1)fail('deletion_incomplete');
+    }else if(m.state!=='cancelled'){
+      const audio=this.checkedAudio(id,m);
+      if(validateAudio)validateAudio(audio);
+      return {id:m.id,state:'committed',committed:true,manifest:receipt(m)};
+    }
+    if(this.db.prepare('SELECT 1 FROM chunks WHERE meeting_id=? LIMIT 1').get(id))fail('deletion_incomplete');
+    return {state:'cancelled'};
+  }
   audio(lease) { return this.tx(()=>{const m=this.db.prepare("SELECT chunks,bytes,digest FROM meetings WHERE id=? AND state=? AND generation=? AND lease_token=? AND lease_until>CAST(strftime('%s','now') AS INTEGER)").get(lease.id,lease.stage,lease.generation,lease.token);if(!m)fail('stale_lease');checkLiveInputsInTx(this.db,[lease.id]);const audio=this.checkedAudio(lease.id,m);if(!this.db.prepare("SELECT 1 FROM meetings WHERE id=? AND state=? AND generation=? AND lease_token=? AND lease_until>CAST(strftime('%s','now') AS INTEGER)").get(lease.id,lease.stage,lease.generation,lease.token))fail('stale_lease');return audio;}); }
   renew(lease, ttlSeconds=60) { if(!Number.isInteger(ttlSeconds)||ttlSeconds<1) fail('invalid'); const r=this.db.prepare("UPDATE meetings SET lease_until=CAST(strftime('%s','now') AS INTEGER)+? WHERE id=? AND state=? AND generation=? AND lease_token=? AND lease_until>CAST(strftime('%s','now') AS INTEGER)").run(ttlSeconds,lease.id,lease.stage,lease.generation,lease.token); return r.changes===1; }
   claim(id,stage,ttlSeconds=60) { if(!['queued','minutes_queued'].includes(stage)||!Number.isInteger(ttlSeconds)||ttlSeconds<1) fail('invalid'); return this.tx(()=>{const m=this.db.prepare('SELECT * FROM meetings WHERE id=?').get(id); const running=stage==='queued'?'asr_running':'minutes_running'; const now=this.db.prepare("SELECT CAST(strftime('%s','now') AS INTEGER) AS t").get().t; if(!m || !(m.state===stage && m.retry_at<=now || (m.state===running && m.lease_until<=now))) return null; checkLiveInputsInTx(this.db,[id]);if(m.state===running)this.closeAttempt({id,generation:m.generation},'lease_expired');if(m.attempts>=3){this.db.prepare("UPDATE meetings SET state='failed',failed_stage=?,last_error='attempt_limit',lease_token=NULL,lease_until=NULL WHERE id=?").run(stage,id);return null} const token=randomBytes(24).toString('hex');const generation=m.generation+1; this.db.prepare('UPDATE meetings SET state=?,generation=?,lease_token=?,lease_until=?,attempts=attempts+1 WHERE id=?').run(running,generation,token,now+ttlSeconds,id);this.db.prepare('INSERT INTO processing_attempts(meeting_id,generation,stage,started_at) VALUES(?,?,?,?)').run(id,generation,running,now); return {id,stage:running,generation,token}; }); }

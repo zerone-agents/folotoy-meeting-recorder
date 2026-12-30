@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { openSync, closeSync, unlinkSync, fsyncSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
-import { MeetingStore } from './store.mjs';
+import { MeetingStore,hasDeviceLedger,validateDeviceLedger } from './store.mjs';
 import { acquireServiceLock } from './service-lock.mjs';
 import {rejectExistingSidecars} from './output-path.mjs';
 import {tombstoneMetadataClean} from './tombstone.mjs';
@@ -37,6 +37,8 @@ export function restoreDatabase({backupPath, safetyPath, outputPath}) {
    shareRows=source.prepare('SELECT token_hash,meeting_id,include_transcript,expires_at,'+(shareMarker.value!=='1'?'allow_download':'0 AS allow_download')+' FROM meeting_shares').all();
    for(const row of shareRows)if(!/^[a-f0-9]{64}$/.test(row.token_hash)||typeof row.meeting_id!=='string'||![0,1].includes(row.include_transcript)||!Number.isSafeInteger(row.expires_at)||row.expires_at<0)throw new Error('invalid_share_state');
   }
+  const legacySafety=!hasDeviceLedger(source);
+  if(!legacySafety)validateDeviceLedger(source);
   const tombstones=source.prepare("SELECT id,owner,state FROM meetings WHERE state IN ('deleting','deleted','cancelled')").all();
   const revocationEvents=source.prepare('SELECT event_id,device_id,credential_id,created_at,actor_id FROM revocation_events').all();
   const revoked=source.prepare('SELECT token_hash FROM revoked_tokens').all();
@@ -59,6 +61,7 @@ export function restoreDatabase({backupPath, safetyPath, outputPath}) {
   snapshot.prepare('VACUUM INTO ?').run(output);snapshot.close();snapshot=undefined;
   target=new DatabaseSync(output);
   if(target.prepare("SELECT value FROM service_metadata WHERE key='instance_id'").get()?.value!==instance)throw new Error('database_identity_mismatch');
+  if(legacySafety&&hasDeviceLedger(target))throw Error('stale_device_ledger');
   target.close();target=undefined;
   // Upgrade only the isolated output copy, after verifying its service identity.
   new MeetingStore(output,{restoreMode:true}).close();
@@ -66,6 +69,22 @@ export function restoreDatabase({backupPath, safetyPath, outputPath}) {
   target.exec('PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; BEGIN IMMEDIATE');
   try {
    reconcileTimeKeyState(source,target);
+   // Every operation and revocation known to the backup must also be present
+   // verbatim in the authoritative ledger. Never union divergent histories.
+   for(const [table,keys] of [['device_operations',['kind','operation_id']],['revocation_events',['event_id']],
+     ['device_credentials',['token_hash']],['revoked_tokens',['token_hash']]]){
+    if(legacySafety&&table==='device_operations')continue;
+    const lookup=source.prepare(`SELECT * FROM ${table} WHERE ${keys.map(key=>key+'=?').join(' AND ')}`);
+    for(const row of target.prepare(`SELECT * FROM ${table}`).iterate()){
+     const current=lookup.get(...keys.map(key=>row[key]));
+     if(!current||Object.keys(row).some(key=>row[key]!==current[key]))throw Error('stale_device_ledger');
+    }
+   }
+   const insertOperation=target.prepare(`INSERT INTO device_operations(kind,operation_id,actor_id,device_id,credential_id,upload_id,result)
+    VALUES(?,?,?,?,?,?,?) ON CONFLICT(kind,operation_id) DO NOTHING`);
+   if(!legacySafety)for(const row of source.prepare('SELECT * FROM device_operations').iterate()){
+    insertOperation.run(row.kind,row.operation_id,row.actor_id,row.device_id,row.credential_id,row.upload_id,row.result);
+   }
    target.exec('DELETE FROM meeting_shares');
    // Preserve the latest unconfirmed upload state and its per-meeting limit.
    // The device still owns its original audio until a final receipt is returned.
@@ -141,6 +160,7 @@ export function restoreDatabase({backupPath, safetyPath, outputPath}) {
    target.exec('DELETE FROM devices');
    for(const device of devices){if(!device.revoked&&target.prepare('SELECT 1 FROM revoked_tokens WHERE token_hash=?').get(device.token_hash))throw new Error('active_credential_revoked');target.prepare('INSERT INTO devices(id,token_hash,revoked) VALUES(?,?,?)').run(device.id,device.token_hash,device.revoked);}
    if(target.prepare('PRAGMA foreign_key_check').all().length)throw new Error('restore_foreign_key_failed');
+   validateDeviceLedger(target);
    target.exec('DELETE FROM collection_outbox; DELETE FROM delivered_sources');
    restoreSubscriptionSnapshot(target,subscriptionSnapshot);
    restoreCollectionSafetyInTx(target,collectionSafety);

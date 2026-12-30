@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { openSync,closeSync,fsyncSync,unlinkSync } from 'node:fs';
 import { dirname,resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { MeetingStore } from './store.mjs';
+import { MeetingStore,validateDeviceLedger } from './store.mjs';
 import {rejectExistingSidecars} from './output-path.mjs';
 import {validateTimeKeyState} from './time-key-store.mjs';
 
@@ -25,6 +25,7 @@ export function backupDatabase({sourcePath,outputPath}){
   }finally{sanitized.close()}
   copy=new DatabaseSync(output,{readOnly:true});if(copy.prepare("SELECT value FROM service_metadata WHERE key='instance_id'").get()?.value!==id)throw new Error('backup_identity_mismatch');
   validateTimeKeyState(copy);
+  validateDeviceLedger(copy);
   for(const table of ['meeting_subscriptions','subscription_deliveries','wecom_rate_limits','collection_outbox','delivered_sources'])if(copy.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n!==0)throw new Error('backup_subscription_secrets');
   const check=copy.prepare('PRAGMA quick_check').all();if(check.length!==1||Object.values(check[0])[0]!=='ok')throw new Error('backup_integrity_failed');if(copy.prepare('PRAGMA foreign_key_check').all().length)throw new Error('backup_foreign_key_failed');
   const retained=copy.prepare("SELECT 1 FROM meetings m WHERE m.state IN ('deleted','cancelled') AND (m.reason IS NOT NULL OR m.chunks IS NOT NULL OR m.bytes IS NOT NULL OR m.digest IS NOT NULL OR m.recorded_at IS NOT NULL OR m.ended_at IS NOT NULL OR m.time_trust!='uncalibrated' OR m.completed_at IS NOT NULL OR m.transcript IS NOT NULL OR m.minutes IS NOT NULL OR m.attempts!=0 OR m.last_error IS NOT NULL OR m.failed_stage IS NOT NULL OR m.retry_at!=0 OR m.lease_token IS NOT NULL OR m.lease_until IS NOT NULL OR EXISTS(SELECT 1 FROM chunks c WHERE c.meeting_id=m.id) OR EXISTS(SELECT 1 FROM transcript_versions t WHERE t.meeting_id=m.id) OR EXISTS(SELECT 1 FROM minutes_versions v WHERE v.meeting_id=m.id) OR EXISTS(SELECT 1 FROM minutes_batches b WHERE b.meeting_id=m.id) OR EXISTS(SELECT 1 FROM processing_attempts a WHERE a.meeting_id=m.id) OR EXISTS(SELECT 1 FROM minutes_edits e WHERE e.meeting_id=m.id)) LIMIT 1").get();if(retained)throw new Error('backup_deleted_content');

@@ -1,3 +1,4 @@
+import {mountDeviceManagement} from './device-management.mjs';
 import {mountCollectionPublicRoutes,mountCollectionAdminRoutes} from './collections/routes.mjs';
 import { Hono } from 'hono';
 import {recordingInterval} from './recording-time.mjs';
@@ -67,6 +68,7 @@ export function createMeetingRouter(store,{adminToken,adminId='local-admin',rete
  app.use('*',async(c,next)=>{const match=/^Bearer ([^\s]+)$/.exec(c.req.header('authorization')??'');if(!match)return c.json({error:'unauthorized'},401);const token=match[1];if(secureEqual(token,adminToken)){c.set('principal',{role:'admin',id:adminId});return next()}const id=store.authenticate(token);if(!id)return c.json({error:'unauthorized'},401);const active=activeDevices.get(id)??0;if(active>=maxDeviceRequests){c.header('Retry-After','1');return c.json({error:'device_busy'},429)}activeDevices.set(id,active+1);c.set('principal',{role:'device',id,token});try{return await next()}finally{const remaining=(activeDevices.get(id)??1)-1;if(remaining)activeDevices.set(id,remaining);else activeDevices.delete(id)}});
  const device=c=>{if(c.req.raw.signal.aborted)throw new StoreError('request_aborted');const p=c.get('principal');if(p.role!=='device'||store.authenticate(p.token)!==p.id)throw new StoreError('not_found');return p.id};
  const admin=c=>{if(c.get('principal').role!=='admin')throw new StoreError('not_found')};
+ mountDeviceManagement(app,store,{admin,device,json});
  mountCollectionAdminRoutes(app,store,{admin,json});
  const subscriptionAction=(fn,id)=>{try{return fn(id)}catch(e){throw new StoreError(e.message==='not_found'?'not_found':'invalid')}};
  const subscriptionConfig=body=>{if(!body||Array.isArray(body)||typeof body!=='object'||Object.keys(body).some(k=>!['days','includeTranscript','allowDownload'].includes(k)))throw new StoreError('invalid');return body};
