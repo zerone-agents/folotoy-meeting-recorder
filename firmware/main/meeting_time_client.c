@@ -1,3 +1,4 @@
+#include "meeting_clock_diag.h"
 #include "meeting_time_client.h"
 #include "meeting_time_response.h"
 #include "mbedtls/sha256.h"
@@ -18,10 +19,16 @@ meeting_time_client_result meeting_time_client_run(meeting_time_challenge *chall
  uint8_t origin_hash[32],key_id[32],nonce[32];uint64_t started,received;
  if(mbedtls_sha256((const uint8_t *)origin,origin_len,origin_hash,0)!=0||memcmp(origin_hash,anchor->origin_sha256,32)||
     mbedtls_sha256(anchor->key.public_key,sizeof anchor->key.public_key,key_id,0)!=0||!meeting_time_public_key_valid(NULL,&anchor->key)||
-    !client->random(client->ctx,nonce)||!client->uptime_ms(client->ctx,&started)||!meeting_time_challenge_begin(challenge,nonce,origin_hash,started))return MEETING_TIME_CLIENT_FAILED;
+    !client->random(client->ctx,nonce)||!client->uptime_ms(client->ctx,&started)||!meeting_time_challenge_begin(challenge,nonce,origin_hash,started)){CLOCK_FAIL("anchor/challenge");return MEETING_TIME_CLIENT_FAILED;}
  char body[512];size_t length=0;int status=0;meeting_time_response response;
- if(!client->fetch(client->ctx,nonce,body,sizeof body,&length,&status)||client->cancelled(client->ctx)||
+ bool fetched=client->fetch(client->ctx,nonce,body,sizeof body,&length,&status);
+ if(!fetched||client->cancelled(client->ctx)||
     !meeting_time_response_parse(body,length,status,key_id,&response)||!client->uptime_ms(client->ctx,&received)){
+  if(!client->cancelled(client->ctx)){
+#ifdef ESP_PLATFORM
+   ESP_LOGW("clock_diag","failed stage=%s status=%d bytes=%u",fetched?"proof response":"fetch",status,(unsigned)length);
+#endif
+  }
   meeting_time_challenge_cancel(challenge);return client->cancelled(client->ctx)?MEETING_TIME_CLIENT_PAUSED:MEETING_TIME_CLIENT_FAILED;
  }
  verify_context v={client,&anchor->key,started};

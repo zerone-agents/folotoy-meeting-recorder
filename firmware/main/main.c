@@ -118,6 +118,17 @@ void app_main(void)
 
     // BLE/PHY 校准与本应用设置都在 NVS;失败时不擦除用户数据。
     esp_err_t err = nvs_flash_init();
+    nvs_stats_t stats={0};
+    if(err==ESP_OK && nvs_get_stats(NULL,&stats)==ESP_OK){
+        ESP_LOGI("clock_diag","NVS used=%u available=%u total=%u",(unsigned)stats.used_entries,(unsigned)stats.available_entries,(unsigned)stats.total_entries);
+        const char *names[]={"meeting_ack","meeting_clean","meeting_clock","meeting_config","meeting_delete","meeting_done","meeting_dproof","meeting_mgmt","meeting_rec","meeting_snap","meeting_wifi","phy","nvs.net80211"};
+        for(size_t i=0;i<sizeof(names)/sizeof(*names);++i){
+            nvs_handle_t h;size_t count;
+            if(nvs_open(names[i],NVS_READONLY,&h)!=ESP_OK)continue;
+            if(nvs_get_used_entry_count(h,&count)==ESP_OK)ESP_LOGI("clock_diag","%s entries=%u",names[i],(unsigned)count);
+            nvs_close(h);
+        }
+    }
     if (err != ESP_OK) ESP_LOGE(TAG, "NVS 初始化失败: %s(未自动擦除)", esp_err_to_name(err));
 
 #if CONFIG_MEETING_AGENT_MGMT_PROVISION

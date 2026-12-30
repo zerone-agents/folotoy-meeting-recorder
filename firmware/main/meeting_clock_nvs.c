@@ -1,3 +1,4 @@
+#include "meeting_clock_diag.h"
 #include "meeting_clock_nvs.h"
 #include <limits.h>
 #include <string.h>
@@ -20,13 +21,43 @@ static int read_floor(void *ctx,int64_t *floor)
     if(crc!=crc32(data,12)||value>INT64_MAX)return -1;
     *floor=(int64_t)value;return 0;
 }
+/* ESP-IDF 5.5.3 caches regenerable RF calibration in phy/cal_data.
+ * Reclaim only this blob, never Wi-Fi settings, clock state or recording
+ * metadata. A missing blob forces calibration at the next radio start. */
+static bool release_phy_cache(void)
+{
+    nvs_handle_t cache;
+    if(nvs_open("phy",NVS_READWRITE,&cache)!=ESP_OK)return false;
+    size_t length=0;
+    bool ok=nvs_get_blob(cache,"cal_data",NULL,&length)==ESP_OK && length>0 &&
+            nvs_erase_key(cache,"cal_data")==ESP_OK && nvs_commit(cache)==ESP_OK &&
+            nvs_get_blob(cache,"cal_data",NULL,&length)==ESP_ERR_NVS_NOT_FOUND;
+    nvs_close(cache);
+    return ok;
+}
 static bool commit_floor(void *ctx,int64_t floor)
 {
     if(!ctx||floor<0)return false;
     int64_t old=0;int status=read_floor(ctx,&old);
     if(status<0||(status==0&&floor<old))return false;
     uint8_t data[16];encode(floor,data);nvs_handle_t h=*(nvs_handle_t *)ctx;
-    if(nvs_set_blob(h,"floor",data,sizeof(data))!=ESP_OK||nvs_commit(h)!=ESP_OK)return false;
+    esp_err_t err=nvs_set_blob(h,"floor",data,sizeof(data));
+    if(err==ESP_ERR_NVS_NOT_ENOUGH_SPACE && release_phy_cache()){
+#ifdef ESP_PLATFORM
+        ESP_LOGW("clock_diag","NVS full, released PHY cache; retrying floor write once");
+#endif
+        err=nvs_set_blob(h,"floor",data,sizeof(data));
+    }
+    if(err==ESP_OK)err=nvs_commit(h);
+    if(err!=ESP_OK){
+#ifdef ESP_PLATFORM
+        nvs_stats_t stats={0};
+        if(nvs_get_stats(NULL,&stats)==ESP_OK)
+            ESP_LOGW("clock_diag","floor write err=0x%x used=%u available=%u total=%u",
+                     (unsigned)err,(unsigned)stats.used_entries,(unsigned)stats.available_entries,(unsigned)stats.total_entries);
+#endif
+        return false;
+    }
     int64_t check=0;return read_floor(ctx,&check)==0&&check==floor;
 }
 static bool set_wall_time(void *ctx,int64_t epoch)

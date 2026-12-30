@@ -1,3 +1,4 @@
+#include "meeting_clock_diag.h"
 #include "meeting_time_proof.h"
 #include <string.h>
 #define MAX_EPOCH 4102444800ULL
@@ -17,9 +18,9 @@ bool meeting_time_proof_apply(meeting_time_challenge *c,const uint8_t *message,s
  c->active=false;
  if(!message||length!=MEETING_TIME_PROOF_SIZE||!signature||siglen<8||siglen>MEETING_TIME_PROOF_MAX_SIGNATURE||
     !verify||!io||!clock||now<c->started_ms||now-c->started_ms>MEETING_TIME_PROOF_MAX_AGE_MS||
-    memcmp(message,"MTP1",4)||memcmp(message+4,c->nonce,32)||memcmp(message+36,c->origin_sha256,32))return false;
+    memcmp(message,"MTP1",4)||memcmp(message+4,c->nonce,32)||memcmp(message+36,c->origin_sha256,32)){CLOCK_FAIL("proof binding/freshness");return false;}
  uint64_t epoch=0;for(unsigned i=0;i<8;i++)epoch=(epoch<<8)|message[68+i];
- if(epoch>MAX_EPOCH||!verify(verify_ctx,message,length,signature,siglen))return false;
+ if(epoch>MAX_EPOCH||!verify(verify_ctx,message,length,signature,siglen)){CLOCK_FAIL("signature/freshness");return false;}
  /* Signature authenticates the time but does not grant first commissioning. */
  return meeting_clock_bootstrap(clock,io,true,true,false,(int64_t)epoch,now);
 }

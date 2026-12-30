@@ -1,3 +1,4 @@
+#include "meeting_clock_diag.h"
 #include "meeting_clock.h"
 #include <limits.h>
 #include <string.h>
@@ -15,8 +16,9 @@ bool meeting_clock_bootstrap(meeting_clock *clock,const meeting_clock_io *io,boo
        epoch<EARLIEST_EPOCH||epoch>LATEST_EPOCH)return false;
     int64_t floor=0;int status=io->read_floor(io->ctx,&floor);
     if(status<0||status>1||(status==1&&!allow_initial_floor)||
-       (status==0&&(floor<EARLIEST_EPOCH||floor>LATEST_EPOCH||epoch<floor)))return false;
-    if(!io->commit_floor(io->ctx,epoch)||!io->set_wall_time(io->ctx,epoch))return false;
+       (status==0&&(floor<EARLIEST_EPOCH||floor>LATEST_EPOCH||epoch<floor))){CLOCK_FAIL("floor read/range");return false;}
+    if(!io->commit_floor(io->ctx,epoch)){CLOCK_FAIL("floor persist");return false;}
+    if(!io->set_wall_time(io->ctx,epoch)){CLOCK_FAIL("wall time");return false;}
     *clock=(meeting_clock){.trusted=true,.epoch_at_sync=epoch,.uptime_at_sync_ms=uptime_ms,.persisted_floor=epoch};
     return true;
 }

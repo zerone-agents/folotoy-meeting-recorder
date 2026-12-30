@@ -6,6 +6,7 @@ typedef int nvs_handle_t;
 typedef struct fake_nvs_iterator *nvs_iterator_t;
 typedef struct { char namespace_name[16]; char key[16]; int type; } nvs_entry_info_t;
 #define ESP_OK 0
+#define ESP_ERR_NVS_NOT_ENOUGH_SPACE 0x1105
 #define ESP_ERR_NVS_NOT_FOUND 1
 #define ESP_ERR_NVS_INVALID_LENGTH 2
 #define NVS_READONLY 0

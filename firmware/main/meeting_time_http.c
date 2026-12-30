@@ -1,3 +1,4 @@
+#include "meeting_clock_diag.h"
 #include "meeting_time_http.h"
 #include "meeting_dns.h"
 #include "esp_http_client.h"
@@ -35,7 +36,7 @@ bool meeting_time_http_fetch(void *ctx,const uint8_t nonce[32],char *response,si
  int64_t start=esp_timer_get_time();if(start<0||start>INT64_MAX-TIME_HTTP_BUDGET_US)return false;int64_t deadline=start+TIME_HTTP_BUDGET_US;
  const char *host;size_t host_len;if(!origin_host(c->http_origin,"http://",&host,&host_len))return false;
  char hostname[181],ip[16];memcpy(hostname,host,host_len);hostname[host_len]=0;
- if(!meeting_dns_resolve(hostname,c->cancelled,c->cancel_ctx,deadline,ip))return false;
+ if(!meeting_dns_resolve(hostname,c->cancelled,c->cancel_ctx,deadline,ip)){CLOCK_FAIL("dns");return false;}
  char url[300];int written=snprintf(url,sizeof url,"http://%s%s/meeting-service/time-proof/%s",ip,host+host_len,n);if(written<0||(size_t)written>=sizeof url)return false;
  esp_http_client_config_t cfg={.url=url,.timeout_ms=3000,.disable_auto_redirect=true};
  esp_http_client_handle_t client=esp_http_client_init(&cfg);if(!client)return false;bool ok=false;size_t total=0;
