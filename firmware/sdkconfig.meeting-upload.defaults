@@ -7,3 +7,5 @@ CONFIG_LV_MEM_SIZE=16384
 CONFIG_MEETING_NETWORK_TASK_STACK_SIZE=15360
 # Keep I2S receive interrupts serviceable while internal Flash cache is disabled.
 CONFIG_I2S_ISR_IRAM_SAFE=y
+# Include manual BLE service setup without provisioning an endpoint or keys.
+CONFIG_MEETING_SERVICE_EXPERIMENTAL=y

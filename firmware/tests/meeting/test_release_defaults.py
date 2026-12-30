@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from check_meeting_release import check_defaults
+from check_meeting_release import check_defaults, check_release
 
 check_defaults('CONFIG_MEETING_SUPERVISED_DEVICE_MAC=""\nCONFIG_MEETING_TLS_SMALL_RECORDS=y', b'application')
 for config, image in [
@@ -19,3 +19,16 @@ for config, image in [
         continue
     raise AssertionError('release accepted injected configuration')
 print('Release configuration guard: PASS')
+
+feature = 'CONFIG_MEETING_SERVICE_EXPERIMENTAL=y'
+endpoint = b'/meeting-service/device/identity'
+for label in ('会议服务 %s', 'Service: %s'):
+    image = endpoint + b'\0' + label.encode() + b'\0'
+    check_release(feature, image)
+    for cfg, data in [('', image), (feature, endpoint), (feature, label.encode()),
+                      (feature + '\nCONFIG_MEETING_SERVICE_MEMORY_PROBE=y', image)]:
+        try:
+            check_release(cfg, data)
+        except ValueError:
+            continue
+        raise AssertionError('invalid service build accepted')
