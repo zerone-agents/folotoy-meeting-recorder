@@ -18,6 +18,10 @@
 
 typedef struct {int handle;char key[16];uint8_t value[256];size_t length;} entry;
 static uint32_t test_crc32(const uint8_t *p,size_t n){uint32_t c=~0u;for(size_t i=0;i<n;i++){c^=p[i];for(unsigned j=0;j<8;j++)c=(c>>1)^(0xedb88320u&(0u-(c&1u)));}return ~c;}
+static unsigned boot_delays;
+static int64_t now_us,step_us;
+int64_t esp_timer_get_time(void){return now_us;}
+void vTaskDelay(unsigned ticks){assert(ticks==1);boot_delays++;}
 static unsigned online_calls;
 meeting_upload_result meeting_online_session(FILE *f,const meeting_snapshot *s,const meeting_recording_time *time,const meeting_online_config *c,meeting_manifest *m)
 {(void)f;(void)s;(void)time;(void)c;(void)m;online_calls++;return MEETING_UPLOAD_FAILED;}
@@ -32,7 +36,7 @@ esp_err_t nvs_set_blob(nvs_handle_t h,const char *key,const void *data,size_t le
 esp_err_t nvs_commit(nvs_handle_t h){(void)h;return ESP_OK;}
 esp_err_t nvs_erase_key(nvs_handle_t h,const char *key){if(h==fail_erase_handle)return ESP_FAIL;entry *e=find_entry(h,key);if(!e)return ESP_ERR_NVS_NOT_FOUND;memset(e,0,sizeof(*e));return ESP_OK;}
 static esp_err_t next_entry(nvs_iterator_t *it,int start){for(int p=start;p<64;p++)if(entries[p].handle==iterator.handle){iterator.position=p;*it=&iterator;return ESP_OK;}*it=NULL;return ESP_ERR_NVS_NOT_FOUND;}
-esp_err_t nvs_entry_find(const char *partition,const char *ns,int type,nvs_iterator_t *it){assert(!strcmp(partition,"nvs")&&type==NVS_TYPE_ANY);iterator.handle=namespace_id(ns);return next_entry(it,0);}
+esp_err_t nvs_entry_find(const char *partition,const char *ns,int type,nvs_iterator_t *it){assert(!strcmp(partition,"nvs")&&type==NVS_TYPE_ANY);if(!strcmp(ns,"meeting_done"))now_us+=step_us;iterator.handle=namespace_id(ns);return next_entry(it,0);}
 esp_err_t nvs_entry_next(nvs_iterator_t *it){return next_entry(it,(*it)->position+1);}
 esp_err_t nvs_entry_info(nvs_iterator_t it,nvs_entry_info_t *info){memset(info,0,sizeof(*info));strcpy(info->key,entries[it->position].key);info->type=NVS_TYPE_BLOB;return ESP_OK;}
 void nvs_release_iterator(nvs_iterator_t it){(void)it;}
@@ -68,6 +72,7 @@ int main(void)
     assert(meeting_record_nvs_create(1,&record)&&meeting_record_nvs_end_intent(1,7,1));
     assert(!sc_store_ready());
     assert(sc_store_init()==ESP_OK&&sc_store_ready()&&sc_store_count()==1);
+    assert(boot_delays==0); /* short mount must not sleep per entry */
     FILE *source=sc_store_upload_acquire(7);assert(source);meeting_snapshot snapshot;
     /* Keep the pinned source readable while making a second path-based open fail. */
     snprintf(pinned_audio,sizeof(pinned_audio),"%s/rec/7.pinned",SC_STORE_BASE_PATH);
@@ -136,7 +141,11 @@ int main(void)
     /* Next fresh mount confirms file deletion before writing the compact marker. */
     fail_erase_handle=3;sc_store_test_simulate_reboot();assert(sc_store_init()==ESP_OK);
     assert(sc_store_cleanup_recovery_failed()&&find_entry(5,"d00000007")&&find_entry(4,"c00000007"));
-    fail_erase_handle=0;sc_store_test_simulate_reboot();assert(sc_store_init()==ESP_OK);
+    fail_erase_handle=0;sc_store_test_simulate_reboot();
+    step_us=300000;boot_delays=0;
+    assert(sc_store_init()==ESP_OK);
+    assert(boot_delays>0); /* even an empty catalog can have slow retirement work */
+    step_us=0;
     assert(!sc_store_cleanup_recovery_failed()&&find_entry(5,"d00000007"));
     assert(!find_entry(1,"r00000007")&&!find_entry(2,"m000000070")&&!find_entry(3,"c00000007")&&!find_entry(4,"c00000007"));
     assert(sc_store_begin(7,0)!=ESP_OK); /* the compact marker forbids reuse */

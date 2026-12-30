@@ -1,4 +1,5 @@
 #include "meeting_runtime.h"
+#include "esp_log.h"
 #include "sc_store.h"
 #include "meeting_deletion_store.h"
 #include "freertos/FreeRTOS.h"
@@ -92,7 +93,10 @@ meeting_upload_result meeting_runtime_upload(uint32_t file_id,const meeting_onli
     local.https.cancel_ctx=&ctx;local.https.is_cancelled=cancelled;local.https.time_valid=time_valid;
     meeting_upload_result result=meeting_store_upload(file_id,&local);
     if(result==MEETING_UPLOAD_CONFIRMED){
+        ESP_LOGI("meeting_upload","file %lu: verified receipt before cleanup",(unsigned long)file_id);
         meeting_cleanup_result cleaned=sc_store_cleanup_confirmed(file_id,cancelled,&ctx);
+        if(cleaned==MEETING_CLEANUP_DONE)
+            ESP_LOGI("meeting_upload","file %lu: local cleanup done",(unsigned long)file_id);
         if(cleaned==MEETING_CLEANUP_PAUSED)result=MEETING_UPLOAD_PAUSED;
         else if(cleaned!=MEETING_CLEANUP_DONE)result=MEETING_UPLOAD_FAILED;
     }

@@ -31,6 +31,7 @@
 
 #include "esp_littlefs.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -197,9 +198,28 @@ static void remove_files(uint32_t id)
     unlink(p);
 }
 
+/* Mount runs on main before the recording workers start. Block for one
+ * tick periodically so IDLE can run even with a full volume or many old
+ * receipts. A plain taskYIELD would only help tasks of equal priority. */
+typedef struct {
+    int64_t last_us;
+    unsigned pauses;
+} boot_budget;
+
+static bool boot_cooperate(void *ctx)
+{
+    boot_budget *budget=ctx;
+    if(esp_timer_get_time()-budget->last_us>=250000){
+        vTaskDelay(1);
+        budget->last_us=esp_timer_get_time();
+        budget->pauses++;
+    }
+    return false; /* never cancel validation or cleanup */
+}
+
 /* An open header alone is not proof of a recoverable meeting. Only expose it
  * after validating the persistent identity and scanning complete frames. */
-static bool inspect_interrupted(const char *path, uint32_t id, uint32_t *frames, bool *sealed)
+static bool inspect_interrupted(const char *path, uint32_t id, uint32_t *frames, bool *sealed, boot_budget *budget)
 {
     nvs_handle_t handle;
     meeting_record record;meeting_seal seal;
@@ -211,7 +231,7 @@ static bool inspect_interrupted(const char *path, uint32_t id, uint32_t *frames,
     FILE *file = fopen(path, "rb");
     if (!file) return false;
     meeting_scr1_scan_result scan;
-    bool ok = meeting_scr1_scan_file(file, &scan);
+    bool ok = meeting_scr1_scan_file_cancel(file, &scan, boot_cooperate, budget);
     if (fclose(file) != 0) ok = false;
     if(ok&&seal_status==MEETING_SEAL_OK){
         struct stat st;
@@ -237,7 +257,7 @@ static bool inspect_empty_interrupted(const char *path,uint32_t id)
     return status==MEETING_RECORD_OK&&record.end_intent==0;
 }
 
-static bool scan_catalog(void)
+static bool scan_catalog(boot_budget *budget)
 {
     s_cat_count = 0;
     s_empty_interrupted = false;
@@ -248,6 +268,7 @@ static bool scan_catalog(void)
     uint8_t h[HDR_SIZE];
     char p[300];
     while ((de = readdir(d)) != NULL) {
+        boot_cooperate(budget);
         size_t n = strlen(de->d_name);
         if (n < 5 || strcmp(de->d_name + n - 4, ".dat") != 0) continue;
         uint32_t id = (uint32_t)strtoul(de->d_name, NULL, 10);
@@ -259,7 +280,7 @@ static bool scan_catalog(void)
         }
         uint32_t frames = sc_rd32(h + 20);
         bool sealed=false;
-        if (frames == FRAMES_OPEN && inspect_interrupted(p, id, &frames, &sealed)) {
+        if (frames == FRAMES_OPEN && inspect_interrupted(p, id, &frames, &sealed, budget)) {
             if(sealed)ESP_LOGI(TAG,"已验证保存录音，原文件保持不变 %s",de->d_name);
             else ESP_LOGW(TAG, "发现中断录音，原文件保持不变 %s", de->d_name);
         } else if (frames == FRAMES_OPEN && inspect_empty_interrupted(p,id)) {
@@ -287,8 +308,7 @@ static bool scan_catalog(void)
     return healthy;
 }
 
-static bool boot_cleanup_cancelled(void *ctx){(void)ctx;return false;}
-static bool retire_completed_after_mount(void);
+static bool retire_completed_after_mount(boot_budget *budget);
 
 esp_err_t sc_store_init(void)
 {
@@ -310,16 +330,18 @@ esp_err_t sc_store_init(void)
     s_mounted = true;
     mkdir(REC_DIR, 0775);
     lock();
-    bool healthy = scan_catalog();
+    boot_budget budget={.last_us=esp_timer_get_time()};
+    bool healthy = scan_catalog(&budget);
     s_ready = healthy;
     unlock();
     if (!healthy) {
         ESP_LOGE(TAG, "录音存储需要恢复，已禁止继续使用");
         return ESP_FAIL;
     }
-    s_cleanup_recovery_failed=!retire_completed_after_mount();
+    s_cleanup_recovery_failed=!retire_completed_after_mount(&budget);
     if(!s_cleanup_recovery_failed)
-        s_cleanup_recovery_failed=sc_store_resume_cleanups(boot_cleanup_cancelled,NULL)!=MEETING_CLEANUP_DONE;
+        s_cleanup_recovery_failed=sc_store_resume_cleanups(boot_cooperate,&budget)!=MEETING_CLEANUP_DONE;
+    ESP_LOGI(TAG,"Mount recovery idle breaks: %u",budget.pauses);
     if(s_cleanup_recovery_failed)ESP_LOGE(TAG,"已确认录音清理恢复失败，保留剩余文件");
     uint32_t total, free_kb;
     sc_store_usage(&total, &free_kb);
@@ -1339,13 +1361,14 @@ done:
     while(opened)nvs_close(handles[--opened]);
     return ok;
 }
-static bool retire_completed_after_mount(void)
+static bool retire_completed_after_mount(boot_budget *budget)
 {
     const char *names[]={"meeting_done","meeting_clean"};const char prefixes[]={'d','c'};
     for(unsigned pass=0;pass<2;pass++){
         uint32_t last=0;
         for(;;){
             uint32_t id=0;int result=retirement_next(names[pass],prefixes[pass],last,&id);
+            boot_cooperate(budget);
             if(result<0)return false;
             if(result>0)break;
             int files=retirement_files_state(id);
