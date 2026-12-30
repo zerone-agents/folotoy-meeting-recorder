@@ -4,7 +4,10 @@
 #include "meeting_wifi_trial.h"
 typedef enum {MEETING_OP_IDLE,MEETING_OP_READY,MEETING_OP_RUNNING,MEETING_OP_COMPLETE,MEETING_OP_WAITING,
               MEETING_OP_ROLLED_BACK,MEETING_OP_STORAGE_ERROR,MEETING_OP_RADIO_ERROR} meeting_wifi_operation_result;
-typedef struct {meeting_wifi_switch *txn;const meeting_wifi_slots_io *slots;meeting_wifi_trial trial;meeting_switch_request request;uint64_t generation;meeting_wifi_operation_result state;} meeting_wifi_operation;
+struct meeting_service_boot_context;
+typedef struct {meeting_wifi_switch *txn;const meeting_wifi_slots_io *slots;meeting_wifi_trial trial;meeting_switch_request request;uint64_t generation;meeting_wifi_operation_result state;
+    struct meeting_service_boot_context *first;
+} meeting_wifi_operation;
 /* All callers and storage callbacks are serialized. A returned RADIO_ERROR or
  * STORAGE_ERROR requires reconciliation before network/upload resumes. */
 meeting_wifi_operation_result meeting_wifi_operation_prepare(meeting_wifi_operation *,meeting_wifi_switch *,const meeting_wifi_slots_io *,const meeting_wifi_slot *);

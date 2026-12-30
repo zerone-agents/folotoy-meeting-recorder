@@ -1,6 +1,7 @@
 // main/sc_audio.c —— 麦克风采集 + Opus 编码任务。
 #include "bsp_locale.h"
 #include "sc_audio.h"
+#include "meeting_service_probe.h"
 
 #include "bsp_audio.h"
 #include "sc_proto.h"
@@ -134,6 +135,7 @@ static esp_err_t encoder_init(void)
 {
     if (s_enc) return ESP_OK;
     int size = opus_encoder_get_size(1);
+    meeting_service_probe("encoder before");
     if(size<=0)return ESP_FAIL;
     const unsigned caps=MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
     s_enc = heap_caps_malloc((size_t)size, caps);
@@ -158,6 +160,7 @@ static esp_err_t encoder_init(void)
         return ESP_ERR_NO_MEM;
     }
     int rc = opus_encoder_init(s_enc, SC_AUDIO_RATE, 1, OPUS_APPLICATION_VOIP);
+    meeting_service_probe("encoder allocated");
     if (rc != OPUS_OK) {
         ESP_LOGE(TAG, BSP_LANG("opus_encoder_init 失败: %d", "Encoder init failed: %d"), rc);
         free(s_enc);

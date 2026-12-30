@@ -1,3 +1,4 @@
+#define CONFIG_MEETING_SERVICE_EXPERIMENTAL 1
 #define time fake_time
 #include "../../main/meeting_network.c"
 #undef time
@@ -365,5 +366,17 @@ int main(void)
     assert(clock_sync_calls==3&&passes==before_pass+1);
     test_recording_wifi();
     test_continuation();
+    /* A committed Wi-Fi slot alone never schedules remote work, even at the recording limit. */
+    atomic_store(&s_enabled,false);atomic_store(&s_record_state,0);atomic_store(&s_management_state,0);
+    assert(meeting_network_activate_wifi_only(&cfg)==ESP_ERR_INVALID_ARG);
+    meeting_config only={.ssid="wifi",.password="12345678"};
+    assert(meeting_network_activate_wifi_only(&only)==ESP_OK&&meeting_network_wifi_only());
+    unsigned clean=resumed_cleanups,deletes=resumed_deletions,uploads=targeted_uploads;
+    int syncs=clock_sync_calls,sweeps=passes,joins=connects;
+    sta_running=0;ip=1;
+    assert(!meeting_network_continue_after_upload(12));
+    task_fn(NULL);
+    assert(connects==joins+1&&syncs==clock_sync_calls&&sweeps==passes&&clean==resumed_cleanups&&
+           deletes==resumed_deletions&&uploads==targeted_uploads);
     return 0;
 }

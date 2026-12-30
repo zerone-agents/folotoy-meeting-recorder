@@ -7,6 +7,10 @@
 #include "sc_proto.h"
 #include "sc_store.h"
 #include "lvgl.h"
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+#include "meeting_service_device.h"
+static lv_obj_t *config_service_row,*config_service_host;
+#endif
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -118,6 +122,10 @@ static void refresh(lv_timer_t *timer)
         lv_obj_add_flag(config_wifi_name,LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(config_ble_row,LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(config_ble_name,LV_OBJ_FLAG_HIDDEN);
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+        lv_obj_add_flag(config_service_row,LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(config_service_host,LV_OBJ_FLAG_HIDDEN);
+#endif
         lv_obj_set_y(body, normal_page && page == 0 ? BSP_LANG(237, 233) : 95);
     }
     if(BSP_ENGLISH && (!wifi || setup || !s.storage_ready || delete_visible)){
@@ -245,10 +253,35 @@ static void refresh(lv_timer_t *timer)
             lv_label_set_text(config_ble_name,s.config_peer_name);
         lv_obj_remove_flag(config_ble_row,LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(config_ble_name,LV_OBJ_FLAG_HIDDEN);
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+        char state[32]={0},host[201]={0};
+        meeting_service_display(state,sizeof(state),host,sizeof(host));
+        /* Display only a hostname. Never show URLs, paths, ports or userinfo. */
+        char *port=strchr(host,':');
+        if(port&&port[1]&&strspn(port+1,"0123456789")==strlen(port+1))*port=0;
+        if(strspn(host,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")!=strlen(host))
+            host[0]=0;
+        lv_label_set_text_fmt(config_service_row,BSP_LANG("会议服务 %s", "Service: %s"),state);
+        if(strcmp(lv_label_get_text(config_service_host),host))
+            lv_label_set_text(config_service_host,host);
+        lv_obj_remove_flag(config_service_row,LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(config_service_host,LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_y(body,85+4*(meeting_font_16.line_height+3));
+        char detail[48];
+        if(s.retained_count)
+            snprintf(detail,sizeof detail,BSP_LANG("保留 %lu 条 %lu KB","Kept: %lu / %lu KB"),
+                     (unsigned long)s.retained_count,(unsigned long)s.retained_kb);
+        else snprintf(detail,sizeof detail,"%s",BSP_LANG("设备编号","Device ID"));
+        const char *clock=s.time_synced?BSP_LANG("已同步","Synced"):
+                          s.time_checking?BSP_LANG("检查中","Checking"):BSP_LANG("未同步","Not synced");
+        lv_label_set_text_fmt(body,BSP_LANG("%s\n%s\n时间: %s%s\n可用空间: %lu KB","%s\n%s\n%s%s\nFree: %lu KB"),
+                              detail,s.serial,clock,zone,(unsigned long)s.free_kb);
+#else
         lv_obj_set_y(body,95+2*(meeting_font_16.line_height+5));
         lv_label_set_text_fmt(body,BSP_LANG("\n设备编号\n%s\n时间: %s%s\n可用空间: %lu KB", "Device ID\n%s\nClock: %s\n%s\nFree: %lu KB"),
                               s.serial,
                               s.time_synced?BSP_LANG("已同步", "Synced"):s.time_checking?BSP_LANG("检查中", "Checking"):BSP_LANG("未同步", "Not synced"),zone,(unsigned long)s.free_kb);
+#endif
         lv_label_set_text(footer,s.toast[0]?sc_ui_toast_text(s.toast):s.config_ble_active?BSP_LANG("长按 OK 取消", "Hold OK to cancel"):BSP_LANG("长按 OK 启用蓝牙配置", "Hold OK for Bluetooth"));
     }
 }
@@ -325,6 +358,18 @@ esp_err_t sc_ui_init(void)
     config_ble_row=make_text(screen,&meeting_font_16,20,95+meeting_font_16.line_height+5,BSP_LANG(200, 120),INK);
     config_ble_name=make_text(screen,&meeting_font_16,NAME_X,95+meeting_font_16.line_height+5,220-NAME_X,INK);
     lv_label_set_long_mode(config_ble_name,LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    /* Four fixed 23px rows plus the existing four device-detail lines fit
+     * above the footer. Keep service state visible while long hosts scroll. */
+    int step=meeting_font_16.line_height+3;
+    lv_obj_set_y(config_wifi_row,85);
+    lv_obj_set_y(config_wifi_name,85);
+    lv_obj_set_y(config_ble_row,85+step);
+    lv_obj_set_y(config_ble_name,85+step);
+    config_service_row=make_text(screen,&meeting_font_16,20,85+2*step,200,INK);
+    config_service_host=make_text(screen,&meeting_font_16,20,85+3*step,200,BLUE);
+    lv_label_set_long_mode(config_service_host,LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+#endif
 #if BSP_ENGLISH
     export_name=make_text(screen,&meeting_font_16,20,120,200,INK);
     export_key=make_text(screen,&meeting_font_16,20,170,200,INK);

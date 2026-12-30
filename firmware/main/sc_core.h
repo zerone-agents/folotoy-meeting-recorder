@@ -43,6 +43,9 @@ typedef struct {
     uint32_t file_count;
     uint32_t total_kb;
     uint32_t free_kb;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    uint32_t retained_count,retained_kb;
+#endif
     int battery_soc;            // -1 = 不可用
     char ssid[33];
     char password[65];

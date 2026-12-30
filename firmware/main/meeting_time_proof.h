@@ -33,3 +33,7 @@ bool meeting_time_proof_apply(meeting_time_challenge *challenge,const uint8_t *m
                               const uint8_t *signature,size_t signature_len,uint64_t uptime_ms,
                               meeting_time_verify_fn verify,void *verify_ctx,
                               const meeting_clock_io *clock_io,meeting_clock *clock);
+/* Consume the challenge without granting any authority to update the clock. */
+bool meeting_time_proof_candidate(meeting_time_challenge *challenge,const uint8_t *message,size_t message_len,
+    const uint8_t *signature,size_t signature_len,uint64_t uptime_ms,meeting_time_verify_fn verify,
+    void *verify_ctx,int64_t *epoch);

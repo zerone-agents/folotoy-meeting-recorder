@@ -20,6 +20,9 @@
 #include "sc_store.h"
 #include "sc_ui.h"
 #include "sc_wifi.h"
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+#include "lvgl.h"
+#endif
 
 #include "bootloader_random.h"
 #include "esp_heap_caps.h"
@@ -152,7 +155,21 @@ void app_main(void)
     bsp_display_backlight(BACKLIGHT_ON);
     if (bsp_battery_init() != ESP_OK) ESP_LOGW(TAG, BSP_LANG("电量计不可用", "Battery gauge unavailable"));
 
-    if (sc_store_init() != ESP_OK) ESP_LOGE(TAG, BSP_LANG("录音存储不可用", "Storage unavailable"));
+    if (sc_store_init() != ESP_OK) {
+        ESP_LOGE(TAG, BSP_LANG("录音存储不可用", "Storage unavailable"));
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+        if (bsp_lvgl_lock(1000)) {
+            lv_obj_t *label = lv_label_create(lv_screen_active());
+            lv_label_set_text(label, "Recordings may exist.\nConnect to a computer\nfor recovery.");
+            lv_obj_center(label);
+            bsp_lvgl_unlock();
+        }
+        return;
+#endif
+    }
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    else ESP_LOGI(TAG, "MEETING_STORAGE_MOUNTED");
+#endif
     ESP_LOGI(TAG, BSP_LANG("启动 BLE 前空闲堆 %u B", "Free before BLE: %u B"), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     // 首次使用时生成 Wi-Fi 导出用的自签名证书。放在 BLE 启动前:此时堆充裕;
     // RF 尚未开启,临时打开 SAR ADC 熵源保证 esp_fill_random 为真随机。

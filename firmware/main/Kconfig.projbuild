@@ -1,4 +1,10 @@
 menu "Meeting recorder commissioning"
+config MEETING_SERVICE_EXPERIMENTAL
+    bool "Enable experimental authenticated service configuration"
+    default n
+config MEETING_SERVICE_MEMORY_PROBE
+    bool "Log internal heap and largest block at management boundaries"
+    default n
 config MEETING_SUPERVISED_DEVICE_MAC
     string "Device MAC allowed for supervised initial clock"
     default ""

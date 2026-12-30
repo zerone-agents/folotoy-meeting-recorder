@@ -168,6 +168,28 @@ static void lock(void) { xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGiveRecursive(s_mutex); }
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+static atomic_uint retained;
+static void update_retained(int64_t now)
+{
+    static size_t index,total;
+    static uint32_t count,bytes;
+    static int64_t next;
+    if(!sc_ui_device_page()||s_rec_status!=SC_REC_STOPPED){
+        index=0;next=0;return;
+    }
+    if(now<next)return;
+    if(!index){total=sc_store_count();count=0;bytes=0;}
+    if(index<total){
+        uint32_t n=0;
+        if(!sc_store_retained_bytes(index,&n)){index=0;next=now+1000;return;}
+        if(n){count++;bytes+=n;}
+        if(++index<total)return;
+    }
+    if(total==sc_store_count())atomic_store(&retained,(count<<16)|((bytes+1023)/1024));
+    index=0;next=now+5000;
+}
+#endif
 static void refresh_usage(void)
 {
     uint32_t total, free_kb;
@@ -1052,6 +1074,10 @@ static void cb_rx(const uint8_t *data, size_t len)
 
 static void ble_start(void)
 {
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    /* A missing service must not open the legacy radio on boot. */
+    return;
+#endif
     static const sc_ble_cbs_t cbs = {
         .on_connect = cb_connect,
         .on_disconnect = cb_disconnect,
@@ -1150,7 +1176,12 @@ static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev)
             send_record_status();
             if(saved&&!s_last_save_incomplete)toast("Saved");
         } else if(sc_ui_device_page()) {
-            if(meeting_network_enabled()){
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+            const bool managed=true;
+#else
+            const bool managed=meeting_network_enabled();
+#endif
+            if(managed){
                 if(!meeting_management_controller_toggle())toast("Setup unavailable");
             }else setup_begin();
         }
@@ -1371,6 +1402,9 @@ static void tick(void)
 
     if (s_bind_deadline && t > s_bind_deadline) bind_cancel("Pairing timed out");
 
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    if(!preempt_busy&&!s_record_pending)update_retained(t);
+#endif
     static int64_t last_space;
     if (t - last_space > 5000) {
         last_space = t;
@@ -1673,6 +1707,10 @@ void sc_core_snapshot(sc_snapshot_t *out)
     out->file_count = (uint32_t)sc_store_count();
     out->total_kb = s_total_kb;
     out->free_kb = s_free_kb;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    unsigned held=atomic_load(&retained);
+    out->retained_count=held>>16;out->retained_kb=held&65535;
+#endif
     out->network=meeting_network_get_state();
     out->storage_ready=sc_store_ready();
 }

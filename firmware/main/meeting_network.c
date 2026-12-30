@@ -47,6 +47,10 @@ static bool test_no_wan_write(uint8_t value)
 #define RETRY_MS 10000
 #define UPLOAD_LIST_BATCH 8u
 #define FLOOR_INTERVAL_US (300LL*1000000LL)
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL && defined(ESP_PLATFORM)
+#include "meeting_destination.h"
+static uint64_t s_destination_generation;
+#endif
 static meeting_config s_config;
 static meeting_clock s_clock;
 static meeting_clock_io s_clock_io;
@@ -55,7 +59,8 @@ static meeting_time_challenge s_challenge;
 static char s_http_origin[201];
 static bool s_time_restore;
 static SemaphoreHandle_t s_clock_lock,s_lifecycle_lock;
-static atomic_bool s_enabled,s_stop_requested;
+static atomic_bool s_enabled,s_stop_requested,s_wifi_only;
+bool meeting_network_wifi_only(void){return meeting_network_enabled()&&atomic_load(&s_wifi_only);}
 typedef struct {
     uint32_t id;
     uint32_t generation;
@@ -151,7 +156,7 @@ bool meeting_network_continue_after_upload(uint32_t file_id)
 {
     if(!file_id)return false;
     continuation_lock();
-    bool armed=meeting_network_enabled()&&!atomic_load(&s_stop_requested)&&
+    bool armed=meeting_network_enabled()&&!meeting_network_wifi_only()&&!atomic_load(&s_stop_requested)&&
         atomic_load(&s_continuation_phase)==MEETING_CONTINUATION_IDLE&&meeting_sta_has_ip();
     if(armed){
         s_continuation_id=file_id;
@@ -366,8 +371,12 @@ static void task(void *arg)
     int64_t test_deadline=0;
     char test_ssid[sizeof(s_config.ssid)],test_password[sizeof(s_config.password)];
 #endif
-    const char *preferred_ca=meeting_ca_compat_preferred(&s_config);
-    const meeting_online_config config={.https={.origin=s_config.origin,.device_token=s_config.device_token,
+    const char *preferred_ca=meeting_network_wifi_only()?NULL:meeting_ca_compat_preferred(&s_config);
+    const meeting_online_config config={
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL && defined(ESP_PLATFORM)
+        .destination_generation=s_destination_generation,
+#endif
+        .https={.origin=s_config.origin,.device_token=s_config.device_token,
         .ca_pem=preferred_ca,.fallback_ca_pem=preferred_ca==s_config.ca_pem?NULL:s_config.ca_pem,
         .is_cancelled=cancelled,.time_valid=time_valid},.has_ip=has_ip};
     while(meeting_network_enabled()&&!atomic_load(&s_stop_requested)){
@@ -382,6 +391,13 @@ static void task(void *arg)
             continue;
         }
         if(cancelled(NULL))continue;
+        if(meeting_network_wifi_only()){
+            if(!meeting_sta_running())(void)meeting_sta_start(s_config.ssid,s_config.password);
+            else if(!meeting_sta_has_ip()&&meeting_sta_reconnect()==ESP_ERR_INVALID_STATE)(void)meeting_sta_stop();
+            atomic_store(&s_state,meeting_sta_has_ip()?MEETING_NETWORK_IDLE:MEETING_NETWORK_CONNECTING);
+            (void)ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(RETRY_MS));
+            continue;
+        }
         upload_continuation continuation=continuation_snapshot();
         if(continuation.state!=MEETING_CONTINUATION_IDLE){
             if(continuation.state==MEETING_CONTINUATION_UPLOADING){
@@ -500,19 +516,20 @@ static void task(void *arg)
     vTaskDelete(NULL);
 }
 static esp_err_t activate(const meeting_config *config,const meeting_clock *clock,const meeting_clock_io *clock_io,
-                          const meeting_time_anchor *anchor,const char *http_origin)
+                          const meeting_time_anchor *anchor,const char *http_origin,bool wifi_only)
 {
     bool restore=anchor&&http_origin;
-    if(!config||!clock||(!clock->trusted&&!restore)||!clock_io||!clock_io->commit_floor||meeting_network_enabled()||
+    if(!config||!clock||!clock_io||!config->ssid[0]||sc_wifi_running()||meeting_network_enabled())return ESP_ERR_INVALID_STATE;
+    if(!wifi_only&&((!clock->trusted&&!restore)||!clock_io->commit_floor||
        (restore&&(!clock_io->read_floor||!clock_io->set_wall_time||!http_origin[0]||strlen(http_origin)>200))||
-       !config->ssid[0]||!config->origin[0]||!config->device_token[0]||!config->ca_pem[0]||sc_wifi_running())return ESP_ERR_INVALID_STATE;
+       !config->origin[0]||!config->device_token[0]||!config->ca_pem[0]))return ESP_ERR_INVALID_STATE;
     if(!s_lifecycle_lock){s_lifecycle_lock=xSemaphoreCreateMutex();if(!s_lifecycle_lock)return ESP_ERR_NO_MEM;}
     atomic_store(&s_stop_requested,false);
     s_clock_lock=xSemaphoreCreateMutex();if(!s_clock_lock){ESP_LOGE(TAG,"Clock lock allocation failed");return ESP_ERR_NO_MEM;}
     s_config=*config;s_clock=*clock;s_clock_io=*clock_io;s_last_checkpoint=esp_timer_get_time();
     s_time_restore=restore;
     if(restore){s_anchor=*anchor;strcpy(s_http_origin,http_origin);}
-    if(!restore&&!time_valid(NULL)){
+    if(!wifi_only&&!restore&&!time_valid(NULL)){
         meeting_config_clear(&s_config);meeting_clock_reset(&s_clock);vSemaphoreDelete(s_clock_lock);s_clock_lock=NULL;
         return ESP_ERR_INVALID_STATE;
     }
@@ -520,6 +537,10 @@ static esp_err_t activate(const meeting_config *config,const meeting_clock *cloc
         meeting_config_clear(&s_config);meeting_clock_reset(&s_clock);
         vSemaphoreDelete(s_clock_lock);s_clock_lock=NULL;return ESP_FAIL;
     }
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL && defined(ESP_PLATFORM)
+    s_destination_generation=wifi_only?0:meeting_destination_generation();
+#endif
+    atomic_store(&s_wifi_only,wifi_only);
     memcpy(display_ssid,config->ssid,sizeof(display_ssid));
     atomic_store(&s_enabled,true);
     atomic_store(&s_state,MEETING_NETWORK_CONNECTING);
@@ -534,7 +555,19 @@ static esp_err_t activate(const meeting_config *config,const meeting_clock *cloc
     return ESP_OK;
 }
 esp_err_t meeting_network_activate(const meeting_config *config,const meeting_clock *clock,const meeting_clock_io *clock_io)
-{return activate(config,clock,clock_io,NULL,NULL);}
+{return activate(config,clock,clock_io,NULL,NULL,false);}
 esp_err_t meeting_network_activate_restored(const meeting_config *config,const meeting_time_anchor *anchor,
                                            const char *http_origin,const meeting_clock_io *clock_io)
-{meeting_clock clock={0};if(!anchor||!http_origin)return ESP_ERR_INVALID_ARG;return activate(config,&clock,clock_io,anchor,http_origin);}
+{meeting_clock clock={0};if(!anchor||!http_origin)return ESP_ERR_INVALID_ARG;return activate(config,&clock,clock_io,anchor,http_origin,false);}
+
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+esp_err_t meeting_network_activate_wifi_only(const meeting_config *config)
+{
+    if(!config||config->origin[0]||config->device_token[0]||config->ca_pem[0]||
+       !memchr(config->ssid,0,sizeof(config->ssid))||!memchr(config->password,0,sizeof(config->password)))
+        return ESP_ERR_INVALID_ARG;
+    meeting_clock clock={0};
+    meeting_clock_io io={0};
+    return activate(config,&clock,&io,NULL,NULL,true);
+}
+#endif

@@ -7,6 +7,9 @@ typedef struct {
  meeting_https_config https;
  bool (*has_ip)(void *ctx);
  void *network_ctx;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+ uint64_t destination_generation;
+#endif
 } meeting_online_config;
 meeting_upload_result meeting_online_session(FILE *source,const meeting_snapshot *snapshot,
                                               const meeting_recording_time *time,

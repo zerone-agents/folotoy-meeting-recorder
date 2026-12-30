@@ -10,9 +10,9 @@ static bool verify_fresh(void *ctx,const uint8_t *message,size_t n,const uint8_t
     v->io->cancelled(v->io->ctx)||!v->io->uptime_ms(v->io->ctx,&now)||now<v->start_ms||now-v->start_ms>MEETING_TIME_PROOF_MAX_AGE_MS)return false;
  return true;
 }
-meeting_time_client_result meeting_time_client_run(meeting_time_challenge *challenge,const char *origin,
- const meeting_time_anchor *anchor,const meeting_time_client_io *client,const meeting_clock_io *clock_io,meeting_clock *clock){
- if(!challenge||!origin||!anchor||!client||!client->random||!client->uptime_ms||!client->cancelled||!client->fetch||!clock_io||!clock||clock->trusted)return MEETING_TIME_CLIENT_FAILED;
+meeting_time_client_result meeting_time_client_candidate(meeting_time_challenge *challenge,const char *origin,
+ const meeting_time_anchor *anchor,const meeting_time_client_io *client,int64_t *epoch){
+ if(!challenge||!origin||!anchor||!client||!client->random||!client->uptime_ms||!client->cancelled||!client->fetch||!epoch)return MEETING_TIME_CLIENT_FAILED;
  if(client->cancelled(client->ctx))return MEETING_TIME_CLIENT_PAUSED;
  size_t origin_len=0;while(origin_len<=200&&origin[origin_len])origin_len++;
  if(origin_len>200||origin_len<9||strncmp(origin,"https://",8))return MEETING_TIME_CLIENT_FAILED;
@@ -32,8 +32,23 @@ meeting_time_client_result meeting_time_client_run(meeting_time_challenge *chall
   meeting_time_challenge_cancel(challenge);return client->cancelled(client->ctx)?MEETING_TIME_CLIENT_PAUSED:MEETING_TIME_CLIENT_FAILED;
  }
  verify_context v={client,&anchor->key,started};
- bool applied=meeting_time_proof_apply(challenge,response.message,sizeof response.message,response.signature,response.signature_len,
-                                      received,verify_fresh,&v,clock_io,clock);
+ bool applied=meeting_time_proof_candidate(challenge,response.message,sizeof response.message,response.signature,response.signature_len,
+                                      received,verify_fresh,&v,epoch);
+ if(client->cancelled(client->ctx))return MEETING_TIME_CLIENT_PAUSED;
+ return applied?MEETING_TIME_CLIENT_OK:MEETING_TIME_CLIENT_FAILED;
+}
+
+meeting_time_client_result meeting_time_client_run(meeting_time_challenge *challenge,const char *origin,
+ const meeting_time_anchor *anchor,const meeting_time_client_io *client,const meeting_clock_io *clock_io,meeting_clock *clock){
+ if(!clock_io||!clock||clock->trusted)return MEETING_TIME_CLIENT_FAILED;
+ int64_t epoch;
+ meeting_time_client_result rc=meeting_time_client_candidate(challenge,origin,anchor,client,&epoch);
+ if(rc!=MEETING_TIME_CLIENT_OK)return rc;
+ uint64_t now;
+ if(!client->uptime_ms(client->ctx,&now)||now<challenge->started_ms||
+    now-challenge->started_ms>MEETING_TIME_PROOF_MAX_AGE_MS)return MEETING_TIME_CLIENT_FAILED;
+ if(client->cancelled(client->ctx))return MEETING_TIME_CLIENT_PAUSED;
+ bool applied=meeting_clock_bootstrap(clock,clock_io,true,true,false,epoch,now);
  if(client->cancelled(client->ctx))return MEETING_TIME_CLIENT_PAUSED;
  return applied?MEETING_TIME_CLIENT_OK:MEETING_TIME_CLIENT_FAILED;
 }

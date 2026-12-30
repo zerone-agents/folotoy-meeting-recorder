@@ -42,6 +42,15 @@ class ReleaseLanguages(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_language(b"", "zh")
 
+    def test_service_settings(self):
+        flag = "-DCONFIG_MEETING_SERVICE_EXPERIMENTAL=1"
+        zh, en = labels(flag), labels(flag, "-DBSP_ENGLISH=1")
+        self.assertIn("会议服务 %s", zh)
+        self.assertIn("Service: %s", en)
+        self.assertTrue(all(s.isascii() for s in en))
+        for lang, strings in (("zh", zh), ("en", en)):
+            verify_language(b"".join(s.encode() + b"\0" for s in strings), lang)
+
     def test_english_widths(self):
         font = (ROOT / "assets/fonts/meeting_font_16.c").read_text()
         advances = [(int(v) + 8) // 16 for v in re.findall(r"\.adv_w\s*=\s*(\d+)", font)]
@@ -58,7 +67,8 @@ class ReleaseLanguages(unittest.TestCase):
         keys = set(re.findall(r'\{"([^"]+)",BSP_LANG', (ROOT / "main/sc_ui_text.c").read_text()))
         for key in keys:
             strings.remove(key)
-        strings.extend(["> 88-88-88 88:88 30:00", "> #8888888888 N/A 30:00",
+        strings.extend(["Service: Check setup", "Service: Checking",
+                        "Not synced (UTC+08:00)", "Kept: 200 / 5056 KB", "> 88-88-88 88:88 30:00", "> #8888888888 N/A 30:00",
                         "200 files | 8192 KB free", "Clock: Not synced", "UTC: 9999999999",
                         max("ABCDEF0123456789", key=width) * 16])
         for text in strings:

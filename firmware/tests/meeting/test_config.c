@@ -31,6 +31,15 @@ int main(void)
     assert(!meeting_config_parse((const uint8_t *)json,(size_t)n,ca,NULL,&out));id[0]='d';
     char *cred=strstr(json,credential);assert(cred);cred[0]='0';
     assert(!meeting_config_parse((const uint8_t *)json,(size_t)n,ca,NULL,&out));
+    uint8_t key[65];
+    n=snprintf(json,sizeof(json),"{\"origin\":\"https://example.com\",\"deviceId\":\"device_1\","
+        "\"deviceToken\":\"abcdefghijklmnopqrstuvwxyz012345\",\"credentialId\":\"%s\","
+        "\"caPem\":\"dummy\",\"caSha256\":\"%s\",\"publicKey\":\"04%0128d\"}",credential,hash,1);
+    assert(meeting_service_parse((const uint8_t *)json,n,ca,NULL,&out,key));
+    assert(key[0]==4&&key[64]==1&&!out.ssid[0]&&!strcmp(out.device_id,"device_1"));
+    json[n-3]='g';
+    assert(!meeting_service_parse((const uint8_t *)json,n,ca,NULL,&out,key));
+    assert(!out.device_token[0]&&!key[0]);
     hash[0]='2';n=snprintf(json,sizeof(json),format,"test","https://example.com",hash,"");
     assert(!meeting_config_parse((const uint8_t *)json,(size_t)n,ca,NULL,&out));
     return 0;

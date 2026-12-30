@@ -48,7 +48,14 @@ bool meeting_management_store_open(meeting_management_store *s,const uint8_t mac
        !meeting_wifi_switch_nvs_bind(&s->wifi_handle,&s->transaction_io)){ESP_LOGE("meeting_mgmt","Wi-Fi state namespace unavailable");goto done;}
     meeting_wifi_switch_init(&s->transaction,&s->transaction_io);
     if(meeting_wifi_switch_recover(&s->transaction)!=MEETING_SWITCH_OK){ESP_LOGE("meeting_mgmt","Transaction recovery failed");goto done;}
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    if(!meeting_service_boot_nvs_bind(&s->first,&s->wifi_handle,&s->slots,&s->transaction)||
+       meeting_service_boot_restore(&s->first)!=MEETING_BOOT_OK)goto done;
+    s->operation.first=&s->first;
+    if(!s->first.blank&&!bootstrap_slots(s))goto done;
+#else
     if(!bootstrap_slots(s))goto done;
+#endif
     if(s->transaction.present&&s->transaction.record.state==MEETING_SWITCH_WAITING){
         meeting_wifi_slot active={0};unsigned index;
         bool loaded=meeting_wifi_slots_load(&s->slots,&active,&index)==MEETING_WIFI_SLOTS_OK&&active.generation!=UINT64_MAX&&
@@ -69,5 +76,5 @@ bool meeting_management_store_close(meeting_management_store *s)
     if(s->session&&!meeting_management_session_destroy(s->session))return false;
     if(s->wifi_handle)nvs_close(s->wifi_handle);
     if(s->identity_handle)nvs_close(s->identity_handle);
-    memset(s,0,sizeof(*s));return true;
+    wipe(s,sizeof(*s));return true;
 }

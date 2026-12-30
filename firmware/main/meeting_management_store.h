@@ -1,6 +1,10 @@
 #pragma once
 #include "meeting_management_session.h"
 #include "nvs.h"
+#include "sdkconfig.h"
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+#include "meeting_service_boot.h"
+#endif
 typedef struct {
     nvs_handle_t identity_handle,wifi_handle;
     meeting_mgmt_io identity;
@@ -8,6 +12,9 @@ typedef struct {
     meeting_switch_io transaction_io;
     meeting_wifi_switch transaction;
     meeting_wifi_operation operation;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    meeting_service_boot_context first;
+#endif
     meeting_management_session *session;
     uint8_t device_id[16];
 } meeting_management_store;

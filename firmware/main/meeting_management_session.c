@@ -6,6 +6,13 @@
 #include "meeting_management_ack.h"
 #include "meeting_wifi_sha256.h"
 #include <stdlib.h>
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+#include "meeting_service_device.h"
+#include "meeting_destination_command.h"
+#include "meeting_service_boot.h"
+#include "meeting_service_probe.h"
+#include <string.h>
+#endif
 
 struct meeting_management_session {
     meeting_config_ble_inbox inbox;
@@ -20,7 +27,11 @@ meeting_management_session *meeting_management_session_create(meeting_wifi_switc
     if(!txn||!slots||!op)return NULL;
     meeting_management_session *s=calloc(1,sizeof(*s));
     if(!s)return NULL;
-    if(!meeting_config_ble_init_sized(&s->inbox,118)){free(s);return NULL;}
+    size_t cap=118;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    cap=MEETING_CONFIG_MAX_BYTES;
+#endif
+    if(!meeting_config_ble_init_sized(&s->inbox,cap)){free(s);return NULL;}
     s->txn=txn;s->slots=slots;s->operation=op;return s;
 }
 esp_err_t meeting_management_session_start(meeting_management_session *s,const meeting_mgmt_io *io,const uint8_t id[16])
@@ -36,9 +47,40 @@ meeting_session_result meeting_management_session_poll(meeting_management_sessio
 {
     if(!s||!s->active)return MEETING_SESSION_ERROR;
     meeting_wifi_command command={0};meeting_pairing_token token={0};
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    if(xSemaphoreTake(s->inbox.lock,0)!=pdTRUE)return MEETING_SESSION_IDLE;
+    size_t n=s->inbox.fragments.sealed?s->inbox.fragments.received:0;
+    xSemaphoreGive(s->inbox.lock);
+    if(!n)return MEETING_SESSION_IDLE;
+    uint8_t *bytes=malloc(n);
+    if(!bytes)return MEETING_SESSION_ERROR;
+    size_t size=0;
+    bool ok=meeting_config_ble_take(&s->inbox,bytes,n,&size,&token)&&meeting_pairing_ble_session_valid(token);
+    if(ok&&size>=4&&(!memcmp(bytes,"MSC1",4)||!memcmp(bytes,"MSE1",4)||!memcmp(bytes,"MDC1",4))){
+        meeting_service_probe("sealed");
+        bool trial=false;
+        if(!memcmp(bytes,"MDC1",4))(void)meeting_destination_receive(&s->inbox,token,bytes,size);
+        else trial=meeting_service_receive(&s->inbox,token,bytes,size);
+        if(trial){s->last_token=token;return MEETING_SESSION_SERVICE;}
+        for(size_t i=0;i<n;i++)((volatile uint8_t *)bytes)[i]=0;
+        free(bytes);return MEETING_SESSION_QUERY;
+    }
+    ok=ok&&meeting_wifi_command_parse(bytes,size,&command)&&meeting_pairing_ble_session_valid(token);
+    for(size_t i=0;i<n;i++)((volatile uint8_t *)bytes)[i]=0;
+    free(bytes);
+    if(!ok)return MEETING_SESSION_ERROR;
+#else
     if(!meeting_management_inbox_take(&s->inbox,&command,&token))return MEETING_SESSION_IDLE;
+#endif
     s->last_token=token;
     meeting_session_result result=MEETING_SESSION_ERROR;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    uint8_t first_code=meeting_wifi_first_dispatch(s->operation,&command);
+    if(first_code){
+        (void)meeting_config_ble_publish_result(&s->inbox,token,first_code);
+        result=s->operation->state==MEETING_OP_READY?MEETING_SESSION_PREPARED:MEETING_SESSION_QUERY;
+    }else
+#endif
     if(command.kind==MEETING_WIFI_COMMAND_QUERY){
         if(meeting_management_query_publish(&s->inbox,token,s->txn,&command))result=MEETING_SESSION_QUERY;
     }else if(command.kind==MEETING_WIFI_COMMAND_ACK){

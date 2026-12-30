@@ -9,7 +9,7 @@ typedef struct {
     meeting_pairing_token token;
     SemaphoreHandle_t lock;
     atomic_bool reset_pending;
-    bool delivered;
+    bool delivered, service_reply;
     bool committed, acknowledged;
     uint8_t result_code;
     atomic_bool ack_latched;
@@ -34,3 +34,8 @@ bool meeting_config_ble_publish(meeting_config_ble_inbox *inbox,meeting_pairing_
  * existing pending/rejected/provisioning semantics. */
 bool meeting_config_ble_publish_result(meeting_config_ble_inbox *inbox,meeting_pairing_token token,uint8_t result_code);
 bool meeting_config_ble_acknowledged(meeting_config_ble_inbox *inbox,meeting_pairing_token token);
+
+/* Acknowledging MSR1 frees the inbox for the next authenticated command. */
+#define MEETING_SERVICE_RECEIPT_SIZE 109u
+bool meeting_config_ble_reply(meeting_config_ble_inbox *inbox,meeting_pairing_token token,
+                              const uint8_t *data,size_t length);

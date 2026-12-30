@@ -1,6 +1,9 @@
 // main/sc_store.c —— 录音文件存储实现(LittleFS)。
 #include "bsp_locale.h"
 #include "sc_store.h"
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+#include "meeting_destination.h"
+#endif
 
 #include "sc_crypto.h"
 #include "sc_ring.h"
@@ -329,6 +332,10 @@ esp_err_t sc_store_init(void)
         return err;
     }
     s_mounted = true;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    extern bool meeting_service_install_verified(void);
+    if(!meeting_service_install_verified())return ESP_FAIL;
+#endif
     mkdir(REC_DIR, 0775);
     lock();
     boot_budget budget={.last_us=esp_timer_get_time()};
@@ -643,8 +650,26 @@ esp_err_t sc_store_cancel_delete_remote(uint32_t file_id,const meeting_upload_tr
     bool ok=meeting_delete_proof_load(file_id,&snapshot,&proof_io,&expected);meeting_delete_proof_nvs_close(&proof);
     meeting_recording_time time;
     if(!ok||!record_timing_metadata(file_id,&snapshot,&time)||!time_matches_manifest(&time,&expected)){unlock();return ESP_FAIL;}
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    meeting_snapshot wire;
+    if(!meeting_destination_view(file_id,&snapshot,&wire)){unlock();return ESP_ERR_INVALID_STATE;}
+    /* The local delete proof names the immutable recording. Only substitute
+     * its separately authorized remote ID after verifying the original proof. */
+    static const char hex[]="0123456789abcdef";
+    unsigned pos=0;
+    for(unsigned i=0;i<16;i++){
+        if(i==4||i==6||i==8||i==10)expected.id[pos++]='-';
+        expected.id[pos++]=hex[wire.meeting_id[i]>>4];
+        expected.id[pos++]=hex[wire.meeting_id[i]&15];
+    }
+    expected.id[pos]=0;
+#endif
     s_cleanup_id=file_id;unlock();
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    int remote=meeting_cancel_request(wire.meeting_id,&expected,transport);
+#else
     int remote=meeting_cancel_request(intent.meeting_id,&expected,transport);
+#endif
     lock();
     if(remote==1||remote==2){
         if(meeting_deletion_store_open(&deletion,file_id,&delete_io)){
@@ -658,6 +683,9 @@ esp_err_t sc_store_cancel_delete_remote(uint32_t file_id,const meeting_upload_tr
             meeting_deletion_store_close(&deletion);
         }
     }else result=ESP_ERR_INVALID_STATE; /* offline, cancelled or unknown: retry */
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    if(result==ESP_OK)meeting_destination_retire(file_id);
+#endif
     s_cleanup_id=0;unlock();return result;
 }
 
@@ -670,6 +698,12 @@ esp_err_t sc_store_confirm_upload(FILE *file, const meeting_snapshot *snapshot, 
     meeting_recording_time time;
     if (file != s_upload_file || !s_upload_id || !sc_store_record_timing(s_upload_id,snapshot,&time)||
         !time_matches_manifest(&time,manifest)) goto done;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    meeting_snapshot wire;
+    if(!meeting_destination_view(s_upload_id,snapshot,&wire)||
+       !meeting_destination_confirmable(s_upload_id,&wire,manifest->digest))goto done;
+    snapshot=&wire;
+#endif
     if (nvs_open("meeting_ack", NVS_READWRITE, &handle) != ESP_OK) goto done;
     meeting_confirmation_nvs storage={.handle=handle,.file_id=s_upload_id};
     meeting_confirmation_io io;
@@ -702,6 +736,12 @@ sc_confirmation_status sc_store_check_confirmation(FILE *file, const meeting_sna
     if (!meeting_confirmation_nvs_bind(&storage,&io)) goto done;
     meeting_confirmation_status status=meeting_confirmation_load(&io,&confirmation);
     if (status==MEETING_CONFIRMATION_EMPTY) { result=SC_CONFIRMATION_ABSENT; goto done; }
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    meeting_snapshot wire;
+    if(status!=MEETING_CONFIRMATION_OK||!meeting_destination_view(id,snapshot,&wire)||
+       !meeting_destination_confirmable(id,&wire,confirmation.manifest.digest))goto done;
+    snapshot=&wire;
+#endif
     if (status!=MEETING_CONFIRMATION_OK || confirmation.file_id!=id ||
         !meeting_confirmation_matches_snapshot(&confirmation,snapshot)) goto done;
     meeting_manifest actual;
@@ -757,6 +797,29 @@ size_t sc_store_count(void)
     if(!s_mutex)return 0;
     lock();size_t count=s_cat_count;unlock();return count;
 }
+
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+/* Inspect one closed recording per idle tick. The wire size is padded and
+ * must not be used to estimate the space occupied by compressed audio. */
+bool sc_store_retained_bytes(size_t index,uint32_t *bytes)
+{
+    if(!s_ready||!bytes)return false;
+    lock();
+    bool ok=index<s_cat_count;
+    *bytes=0;
+    if(ok){
+        uint32_t id=s_cat[index].file_id;
+        if(!meeting_destination_current(id)){
+            char path[96];struct stat st;
+            path_dat(path,sizeof(path),id);
+            ok=stat(path,&st)==0&&st.st_size>0&&st.st_size<=UINT32_MAX;
+            if(ok)*bytes=(uint32_t)st.st_size;
+        }
+    }
+    unlock();
+    return ok;
+}
+#endif
 
 bool sc_store_get(uint32_t file_id, sc_store_info_t *out)
 {
@@ -954,6 +1017,10 @@ esp_err_t sc_store_begin_timed(uint32_t file_id, uint32_t start_time,int64_t tru
     bool identity_saved=meeting_record_nvs_create(record_nvs,&record);
     nvs_close(record_nvs);
     if (!identity_saved) { err=ESP_FAIL; goto out; }
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    /* A missing association retains the file locally. Never sacrifice recording. */
+    (void)meeting_destination_freeze(file_id,record.meeting_id);
+#endif
     char p[48];
     memset(&s_live, 0, sizeof(s_live));
     sc_crypto_random(s_live.file_key, sizeof(s_live.file_key));
@@ -1270,11 +1337,18 @@ meeting_cleanup_result sc_store_cleanup_confirmed(uint32_t file_id,meeting_cance
     if(!record_timing_metadata(file_id,&snapshot,&time)||meeting_confirmation_load(&ack_io,&ack)!=MEETING_CONFIRMATION_OK||
        !time_matches_manifest(&time,&ack.manifest))goto done;
     char audio[48],index[48];path_dat(audio,sizeof(audio),file_id);path_idx(index,sizeof(index),file_id);
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    if(!meeting_destination_view(file_id,&snapshot,&snapshot)||
+       !meeting_destination_confirmable(file_id,&snapshot,ack.manifest.digest))goto done;
+#endif
     cleanup_context c={.file_id=file_id,.cancelled=cancelled,.ctx=ctx};
     meeting_cleanup_files files={.audio_path=audio,.index_path=index,.cancelled=cleanup_cancelled,
         .close_readers=cleanup_readers_closed,.read_space=cleanup_check_space,.ctx=&c,.time=&time};
     meeting_cleanup_io io;
     if(meeting_cleanup_files_bind(&files,&io))result=meeting_cleanup_run(file_id,&snapshot,&ack_io,&intent_io,&io);
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    if(result==MEETING_CLEANUP_DONE)meeting_destination_complete(file_id);
+#endif
 done:
     if(intent_open)nvs_close(intents);
     if(receipt_open)nvs_close(receipts);
@@ -1322,6 +1396,15 @@ static bool retirement_proof(void *ctx,const meeting_retired *identity)
     meeting_snapshot_nvs snapshot_store={.handle=c->snapshots,.file_id=c->id};meeting_snapshot_io snapshot_io;
     if(!meeting_snapshot_nvs_bind(&snapshot_store,&snapshot_io)||
        meeting_snapshot_load(&snapshot_io,&snapshot,&slot)!=MEETING_SNAPSHOT_OK||memcmp(snapshot.meeting_id,identity->meeting_id,16))return false;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    /* Retirement runs only when BOTH files are already gone. It can resume
+     * before service activation, but must reconstruct the same upload ID. */
+    meeting_destination_record destination;
+    if(meeting_destination_read(c->id,&destination)){
+        if(memcmp(destination.recording,snapshot.meeting_id,16))return false;
+        memcpy(snapshot.meeting_id,destination.upload,16);
+    }
+#endif
     meeting_confirmation_nvs ack={.handle=c->receipts,.file_id=c->id},intent={.handle=c->intents,.file_id=c->id};
     meeting_confirmation_io ack_io,intent_io;meeting_confirmation a,b;
     uint8_t encoded_a[MEETING_CONFIRMATION_SIZE],encoded_b[MEETING_CONFIRMATION_SIZE];
@@ -1330,6 +1413,9 @@ static bool retirement_proof(void *ctx,const meeting_retired *identity)
        a.file_id!=c->id||b.file_id!=c->id||!meeting_confirmation_matches_snapshot(&a,&snapshot)||
        !meeting_confirmation_encode(&a,encoded_a)||!meeting_confirmation_encode(&b,encoded_b)||memcmp(encoded_a,encoded_b,sizeof(encoded_a)))return false;
     meeting_recording_time time;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+    memcpy(snapshot.meeting_id,identity->meeting_id,16);
+#endif
     return record_timing_metadata(c->id,&snapshot,&time)&&time_matches_manifest(&time,&a.manifest)&&
         meeting_confirmation_commit(&ack_io,&a)&&meeting_confirmation_commit(&intent_io,&b);
 }
@@ -1375,6 +1461,9 @@ static bool retire_completed_after_mount(boot_budget *budget)
             int files=retirement_files_state(id);
             if(files<0||(pass==0&&files!=0))return false;
             if(files==0&&!retire_one(id,pass==0))return false;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+            if(files==0)meeting_destination_retire(id);
+#endif
             last=id;
         }
     }
@@ -1400,6 +1489,9 @@ meeting_cleanup_result sc_store_resume_cleanups(meeting_cancel_fn cancelled,void
         if(iterator)nvs_release_iterator(iterator);
         if(err!=ESP_ERR_NVS_NOT_FOUND){result=MEETING_CLEANUP_ERROR;break;}
         if(!found)break;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+        if(!meeting_destination_current(next)){last=next;continue;}
+#endif
         result=sc_store_cleanup_confirmed(next,cancelled,ctx);
         if(result!=MEETING_CLEANUP_DONE)break;
         last=next;

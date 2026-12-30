@@ -1,4 +1,9 @@
 #include "meeting_restore.h"
+#include "sdkconfig.h"
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+#include "meeting_service_device.h"
+#endif
+#include "meeting_service_boot.h"
 #include "meeting_ca.h"
 #include "meeting_clock_nvs.h"
 #include "meeting_config_store_nvs.h"
@@ -9,7 +14,6 @@
 #include "meeting_commission.h"
 #include "mbedtls/sha256.h"
 #include "nvs.h"
-#include "sdkconfig.h"
 #include "esp_log.h"
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +25,40 @@ static meeting_time_anchor_session anchor_session;
 
 esp_err_t meeting_restore_start(void)
 {
- if(clock_open||meeting_network_enabled())return ESP_ERR_INVALID_STATE;
+ if(meeting_network_enabled())return ESP_ERR_INVALID_STATE;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+ if(clock_open){nvs_close(clock_handle);clock_open=false;}
+ int mode=meeting_service_boot_mode();
+ if(mode==MEETING_BOOT_FAULT||mode==MEETING_BOOT_OFFLINE)return ESP_ERR_INVALID_STATE;
+ meeting_config *bound=calloc(1,sizeof(*bound));
+ if(!bound)return ESP_ERR_NO_MEM;
+ meeting_time_anchor key={0};
+ meeting_clock_io clock;
+ int restored=-1;
+ if(nvs_open("meeting_clock",NVS_READWRITE,&clock_handle)==ESP_OK){
+    clock_open=true;
+    if(meeting_clock_nvs_bind(&clock_handle,&clock))restored=meeting_service_restore(bound,&key,&clock);
+ }
+ esp_err_t started=ESP_ERR_INVALID_STATE;
+ if(restored>=0&&(restored!=1||mode==MEETING_BOOT_WIFI)&&
+    meeting_wifi_boot_restore(bound)&&bound->ssid[0]){
+    if(restored)started=meeting_network_activate_wifi_only(bound);
+    else if(!strncmp(bound->origin,"https://",8)){
+        const char *host=bound->origin+8;
+        size_t n=strcspn(host,":");
+        if(n&&n<=180){
+            char http[201]="http://";
+            memcpy(http+7,host,n);
+            started=meeting_network_activate_restored(bound,&key,http,&clock);
+        }
+    }
+ }
+ meeting_config_clear(bound);free(bound);
+ if(clock_open&&(restored||started!=ESP_OK)){nvs_close(clock_handle);clock_open=false;}
+ if(restored!=1||mode==MEETING_BOOT_WIFI)return started;
+#else
+ if(clock_open)return ESP_ERR_INVALID_STATE;
+#endif
  esp_err_t result=ESP_FAIL; nvs_handle_t config_handle=0,anchor_handle=0;
  meeting_config *config=calloc(1,sizeof(*config));uint8_t *scratch=malloc(MEETING_CONFIG_RECORD_MAX);
  if(!config||!scratch){result=ESP_ERR_NO_MEM;goto done;}
@@ -72,6 +109,9 @@ esp_err_t meeting_restore_start(void)
  const char *host=config->origin+8;size_t length=strcspn(host,":");
  if(!length||length>180)goto done;
  char http_origin[201];memcpy(http_origin,"http://",7);memcpy(http_origin+7,host,length);http_origin[7+length]=0;
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+ meeting_service_legacy_loaded(config->origin);
+#endif
  result=meeting_network_activate_restored(config,&anchor,http_origin,&clock_io);
 done:
  if(anchor_handle)nvs_close(anchor_handle);

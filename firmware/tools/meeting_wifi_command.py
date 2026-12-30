@@ -38,3 +38,13 @@ def encode_ack(operation_id):
 
 def request_digest(operation_id,ssid,password):
     return hashlib.sha256(b'MWIFI1\0'+_id(operation_id)+_network(ssid,password)).digest()
+
+def encode_first(operation_id, ssid, password, expected_generation=0):
+    """MWC1 opcode 4 always implies expected generation zero."""
+    if type(expected_generation) is not int or expected_generation != 0:
+        raise ValueError('first setup requires generation zero')
+    return b'MWC1\x04' + _id(operation_id) + _network(ssid, password)
+
+
+def encode_discover(operation_id):
+    return b'MWC1\x05' + _id(operation_id)
