@@ -6,6 +6,7 @@
 //   sc_xfer  —— BLE 文件传输:按当前作业从存储读帧、加密、分片通知;实时作业跟随录音。
 //   sc_audio —— 采集编码,帧回调直接写存储(sc_store 内部加锁)。
 //   httpd    —— Wi-Fi WebSocket 命令在 HTTP 任务内同步处理(传输期间 BLE 已关闭)。
+#include "bsp_locale.h"
 #include "sc_core.h"
 #include "sc_ui.h"
 #include "esp_wifi.h"
@@ -244,12 +245,12 @@ static void send_frame(uint8_t status, uint8_t type, uint8_t id, const uint8_t *
     uint8_t buf[160];
     size_t n = sc_frame_build(buf, sizeof(buf), status, type, id, payload, len);
     if (n == 0) {
-        ESP_LOGE(TAG, "应答过长 %02X/%02X len=%u", type, id, (unsigned)len);
+        ESP_LOGE(TAG, BSP_LANG("应答过长 %02X/%02X len=%u", "Reply too long %02X/%02X len=%u"), type, id, (unsigned)len);
         return;
     }
     if (!sc_ble_subscribed()) return;
     esp_err_t err = sc_ble_send(buf, n, 1000);
-    if (err != ESP_OK) ESP_LOGW(TAG, "发送 %02X/%02X 失败: %s", type, id, esp_err_to_name(err));
+    if (err != ESP_OK) ESP_LOGW(TAG, BSP_LANG("发送 %02X/%02X 失败: %s", "Send %02X/%02X failed: %s"), type, id, esp_err_to_name(err));
 }
 
 static void send_record_status(void)
@@ -338,7 +339,7 @@ static void xfer_run(const job_t *job)
     sc_store_info_t info;
     sc_xfer_file_t file = { .file_id = job->file_id };
     if (!sc_store_get(job->file_id, &info)) {
-        ESP_LOGW(TAG, "请求的文件不存在: %lu", (unsigned long)job->file_id);
+        ESP_LOGW(TAG, BSP_LANG("请求的文件不存在: %lu", "Missing file %lu"), (unsigned long)job->file_id);
         size_t n = sc_xfer_head_frame(s_xfer_frame, sizeof(s_xfer_frame), NULL, &file, 1);
         sc_ble_send(s_xfer_frame, n, 2000);
         n = sc_xfer_done_frame(s_xfer_frame, sizeof(s_xfer_frame), job->file_id);
@@ -364,16 +365,16 @@ static void xfer_run(const job_t *job)
     s_xfer_total = end;
     s_xfer_realtime = job->realtime;
     s_xfer_busy = true;
-    ESP_LOGI(TAG, "BLE %s传输 %lu 从帧 %lu(共 %lu,%s)", job->realtime ? "实时" : "离线",
+    ESP_LOGI(TAG, BSP_LANG("BLE %s传输 %lu 从帧 %lu(共 %lu,%s)", "BLE %s file %lu from frame %lu of %lu, %s"), job->realtime ? BSP_LANG("实时", "live") : BSP_LANG("离线", "offline"),
              (unsigned long)job->file_id, (unsigned long)seq, (unsigned long)end,
-             file.encrypt ? "加密" : "明文");
+             file.encrypt ? BSP_LANG("加密", "encrypted") : BSP_LANG("明文", "plain"));
     bool done = false;
     while (job_current(job->gen) && sc_ble_subscribed()) {
         int max = XFER_BLE_UNITS;
         if (!job->realtime && end - seq < (uint32_t)max) max = (int)(end - seq);
         int got = max > 0 ? sc_store_reader_read(rd, seq, s_xfer_bufs, s_xfer_lens, max) : 0;
         if (got < 0) {
-            ESP_LOGW(TAG, "读取录音失败 %lu@%lu", (unsigned long)job->file_id, (unsigned long)seq);
+            ESP_LOGW(TAG, BSP_LANG("读取录音失败 %lu@%lu", "Read failed %lu@%lu"), (unsigned long)job->file_id, (unsigned long)seq);
             done = true;
             break;
         }
@@ -408,7 +409,7 @@ static void xfer_run(const job_t *job)
     if (done) {
         n = sc_xfer_done_frame(s_xfer_frame, sizeof(s_xfer_frame), job->file_id);
         sc_ble_send(s_xfer_frame, n, 2000);
-        ESP_LOGI(TAG, "BLE 传输完成 %lu(%lu 帧)", (unsigned long)job->file_id, (unsigned long)seq);
+        ESP_LOGI(TAG, BSP_LANG("BLE 传输完成 %lu(%lu 帧)", "BLE done %lu (%lu frames)"), (unsigned long)job->file_id, (unsigned long)seq);
     }
     s_xfer_busy = false;
 }
@@ -546,7 +547,7 @@ static bool record_start_owned(int64_t deadline)
     lock();
     s_rec_status = SC_REC_RECORDING;
     unlock();
-    ESP_LOGI(TAG, "录音中:文件 %lu", (unsigned long)s_rec_file);
+    ESP_LOGI(TAG, BSP_LANG("录音中:文件 %lu", "Recording %lu"), (unsigned long)s_rec_file);
     return true;
 }
 
@@ -636,7 +637,7 @@ static void record_pause(void)
     lock();
     s_rec_status = SC_REC_PAUSED;
     unlock();
-    ESP_LOGI(TAG, "录音暂停");
+    ESP_LOGI(TAG, BSP_LANG("录音暂停", "Paused"));
 }
 
 static bool record_stop(uint8_t end_intent)
@@ -674,7 +675,7 @@ static bool record_stop(uint8_t end_intent)
     refresh_usage();
     // 实时传输任务读完剩余帧后发 1A0A。
     xTaskNotifyGive(s_xfer_task);
-    ESP_LOGI(TAG, "录音停止:文件 %lu", (unsigned long)s_rec_file);
+    ESP_LOGI(TAG, BSP_LANG("录音停止:文件 %lu", "Stopped %lu"), (unsigned long)s_rec_file);
     if(!s_last_save_failed)(void)meeting_frame_barrier_reset_loss(&s_frame_barrier);
     return !s_last_save_failed;
 }
@@ -725,8 +726,8 @@ static void ws_stream_file(const sc_transfer_req_t *req, sc_wifi_sink_t *sink)
     sc_reader_t *rd = sc_store_reader_open(req->file_id);
     if (!rd) goto out;
     uint32_t seq = req->transferred / SC_UNIT_DATA;
-    ESP_LOGI(TAG, "Wi-Fi 传输 %lu 从帧 %lu(共 %lu,%s)", (unsigned long)req->file_id,
-             (unsigned long)seq, (unsigned long)info.frames, file.encrypt ? "加密" : "明文");
+    ESP_LOGI(TAG, BSP_LANG("Wi-Fi 传输 %lu 从帧 %lu(共 %lu,%s)", "Wi-Fi file %lu from frame %lu of %lu, %s"), (unsigned long)req->file_id,
+             (unsigned long)seq, (unsigned long)info.frames, file.encrypt ? BSP_LANG("加密", "encrypted") : BSP_LANG("明文", "plain"));
     bool ok = true;
     while (seq < info.frames) {
         int max = (int)(info.frames - seq < XFER_WS_UNITS ? info.frames - seq : XFER_WS_UNITS);
@@ -747,7 +748,7 @@ static void ws_stream_file(const sc_transfer_req_t *req, sc_wifi_sink_t *sink)
         n = sc_xfer_done_frame(frame, cap, req->file_id);
         sink->send(sink, frame, n);
         s_wifi_files++;
-        ESP_LOGI(TAG, "Wi-Fi 传输完成 %lu", (unsigned long)req->file_id);
+        ESP_LOGI(TAG, BSP_LANG("Wi-Fi 传输完成 %lu", "Wi-Fi done %lu"), (unsigned long)req->file_id);
     }
 out:
     free(bufs);
@@ -768,7 +769,7 @@ static void wifi_on_command(const sc_cmd_t *cmd, sc_wifi_sink_t *sink)
         ws_send_frame(sink, cmd->type, SC_ID_FILE_LIST, p, n);
         return;
     }
-    ESP_LOGI(TAG, "Wi-Fi 忽略命令 %02X/%02X", cmd->type, cmd->id);
+    ESP_LOGI(TAG, BSP_LANG("Wi-Fi 忽略命令 %02X/%02X", "Ignored Wi-Fi command %02X/%02X"), cmd->type, cmd->id);
 }
 
 static void ble_start(void);
@@ -776,7 +777,7 @@ static void ble_start(void);
 static void wifi_switch(void)
 {
     if (meeting_network_enabled()) { toast("Wi-Fi export unavailable");ble_start();return; }
-    ESP_LOGI(TAG, "切换到 Wi-Fi:停止 BLE,开启热点「%s」", s_wifi_creds.ssid);
+    ESP_LOGI(TAG, BSP_LANG("切换到 Wi-Fi:停止 BLE,开启热点「%s」", "Switch BLE to AP %s"), s_wifi_creds.ssid);
     job_cancel();
     sc_ble_stop();
     static const sc_wifi_cbs_t cbs = { .on_command = wifi_on_command, .on_event = wifi_on_event };
@@ -797,7 +798,7 @@ static void wifi_switch(void)
 
 static void wifi_end(const char *why)
 {
-    ESP_LOGI(TAG, "结束 Wi-Fi 会话:%s(导出 %lu 个文件)", why, (unsigned long)s_wifi_files);
+    ESP_LOGI(TAG, BSP_LANG("结束 Wi-Fi 会话:%s(导出 %lu 个文件)", "Wi-Fi ended: %s (%lu exports)"), why, (unsigned long)s_wifi_files);
     sc_wifi_stop();
     lock();
     s_link = SC_LINK_BLE_OFF;
@@ -828,7 +829,7 @@ static void bind_confirm(void)
     set_bound(true);
     send_frame(1, SC_T_BIND, SC_ID_BIND_CONFIRM, NULL, 0);
     toast("Paired");
-    ESP_LOGI(TAG, "绑定已确认");
+    ESP_LOGI(TAG, BSP_LANG("绑定已确认", "Pairing confirmed"));
 }
 
 static void bind_cancel(const char *why)
@@ -837,7 +838,7 @@ static void bind_cancel(const char *why)
     s_bind_deadline = 0;
     s_bind_pending = false;
     toast(why);
-    ESP_LOGI(TAG, "绑定未确认:%s", why);
+    ESP_LOGI(TAG, BSP_LANG("绑定未确认:%s", "Pairing not confirmed: %s"), why);
 }
 
 // ---------------------------------------------------------------- 命令处理
@@ -847,8 +848,8 @@ static void handle_cmd(const sc_cmd_t *cmd, void *ctx)
     (void)ctx;
     uint8_t p[160];
     size_t n;
-    ESP_LOGI(TAG, "命令 %02X/%02X len=%u%s", cmd->type, cmd->id, (unsigned)cmd->payload_len,
-             cmd->checksum_ok ? "" : " (校验和错误)");
+    ESP_LOGI(TAG, BSP_LANG("命令 %02X/%02X len=%u%s", "Command %02X/%02X len=%u%s"), cmd->type, cmd->id, (unsigned)cmd->payload_len,
+             cmd->checksum_ok ? "" : BSP_LANG(" (校验和错误)", " (bad checksum)"));
     if (cmd->payload_len && cmd->type != SC_T_ENCRYPT) {
         ESP_LOG_BUFFER_HEX_LEVEL(TAG, cmd->payload, cmd->payload_len > 64 ? 64 : cmd->payload_len, ESP_LOG_INFO);
     }
@@ -974,7 +975,7 @@ static void handle_cmd(const sc_cmd_t *cmd, void *ctx)
                 s_bind_deadline = now_ms() + BIND_CONFIRM_MS;
                 s_bind_pending = true;
                 toast_for("Press OK to pair", BIND_CONFIRM_MS);
-                ESP_LOGI(TAG, "绑定请求:等待按 OK 确认");
+                ESP_LOGI(TAG, BSP_LANG("绑定请求:等待按 OK 确认", "Press OK to pair"));
             } else {
                 s_bind_deadline = 0;
                 s_bind_pending = false;
@@ -1006,9 +1007,9 @@ static void handle_cmd(const sc_cmd_t *cmd, void *ctx)
                 s_session.active = true;
                 unlock();
                 send_frame(1, SC_T_ENCRYPT, SC_ID_ENCRYPT_KEY, reply, sizeof(reply));
-                ESP_LOGI(TAG, "ECDH 会话已建立(%lld ms)", (esp_timer_get_time() - t0) / 1000);
+                ESP_LOGI(TAG, BSP_LANG("ECDH 会话已建立(%lld ms)", "ECDH ready (%lld ms)"), (esp_timer_get_time() - t0) / 1000);
             } else {
-                ESP_LOGW(TAG, "ECDH 握手失败: -0x%04x", -rc);
+                ESP_LOGW(TAG, BSP_LANG("ECDH 握手失败: -0x%04x", "ECDH failed: -0x%04x"), -rc);
                 send_frame(0, SC_T_ENCRYPT, SC_ID_ENCRYPT_KEY, NULL, 0);
             }
             memset(key, 0, sizeof(key));
@@ -1033,7 +1034,7 @@ static void post(ev_type_t type, const uint8_t *data, size_t len, uint8_t a)
     if (len > sizeof(ev.data)) len = sizeof(ev.data);
     if (len) memcpy(ev.data, data, len);
     ev.len = (uint16_t)len;
-    if (xQueueSend(s_queue, &ev, pdMS_TO_TICKS(50)) != pdTRUE) ESP_LOGW(TAG, "事件队列满,丢弃 %d", type);
+    if (xQueueSend(s_queue, &ev, pdMS_TO_TICKS(50)) != pdTRUE) ESP_LOGW(TAG, BSP_LANG("事件队列满,丢弃 %d", "Queue full, dropped %d"), type);
 }
 
 static void cb_connect(void) { post(EV_BLE_CONNECT, NULL, 0, 0); }
@@ -1064,7 +1065,7 @@ static void ble_start(void)
     s_connected = false;
     s_subscribed = false;
     unlock();
-    if (err != ESP_OK) ESP_LOGE(TAG, "BLE 启动失败: %s", esp_err_to_name(err));
+    if (err != ESP_OK) ESP_LOGE(TAG, BSP_LANG("BLE 启动失败: %s", "BLE start failed: %s"), esp_err_to_name(err));
 }
 
 static void setup_refresh(void)
@@ -1574,7 +1575,7 @@ esp_err_t sc_core_start(void)
              s_mac[3], s_mac[4], s_mac[5]);
 
     esp_err_t err = sc_audio_init(on_audio_frame, NULL);
-    if (err != ESP_OK) ESP_LOGE(TAG, "音频初始化失败: %s(无法录音)", esp_err_to_name(err));
+    if (err != ESP_OK) ESP_LOGE(TAG, BSP_LANG("音频初始化失败: %s(无法录音)", "Audio failed: %s (cannot record)"), esp_err_to_name(err));
 
     if (xTaskCreate(xfer_task, "sc_xfer", 6144, NULL, 5, &s_xfer_task) != pdPASS) return ESP_ERR_NO_MEM;
     if (xTaskCreate(writer_task, "sc_writer", 4096, NULL, 6, &s_writer_task) != pdPASS) return ESP_ERR_NO_MEM;

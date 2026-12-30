@@ -1,4 +1,5 @@
 /* Meeting recorder interface. All LVGL work is in the LVGL timer task. */
+#include "bsp_locale.h"
 #include "sc_ui.h"
 #include "sc_ui_text.h"
 #include "sc_audio.h"
@@ -21,10 +22,12 @@ LV_FONT_DECLARE(meeting_font_16);
 #define RING_DIAMETER 152
 #define RING_WIDTH 10
 #define ROWS 6
+#define NAME_X BSP_LANG(116, 144)
 static atomic_int page_request;
 static atomic_int selected_index=ATOMIC_VAR_INIT(-1);
 static atomic_uint displayed_selection_id;
 static atomic_bool keep_awake;
+static lv_obj_t *export_name,*export_key;
 static lv_obj_t *title,*body,*config_wifi_row,*config_wifi_name,*config_ble_row,*config_ble_name,*footer,*network_icon,*wifi_slash,*battery_fill,*battery_unknown;
 static lv_obj_t *recording_panel, *recording_ring, *recording_clock, *recording_state;
 static uint8_t displayed_record_status = UINT8_MAX;
@@ -37,11 +40,11 @@ static size_t display_start=(size_t)-1;
 static const char *upload_detail_text(meeting_network_state state)
 {
     switch(state){
-    case MEETING_NETWORK_CLOCK_REQUIRED:return "等待同步时间";
-    case MEETING_NETWORK_SYNCING:return "正在上传";
-    case MEETING_NETWORK_RETRY:return "等待重新上传";
-    case MEETING_NETWORK_UPGRADE_REQUIRED:return "服务需升级";
-    case MEETING_NETWORK_STOPPING:return "正在停止上传";
+    case MEETING_NETWORK_CLOCK_REQUIRED:return BSP_LANG("等待同步时间", "Waiting for clock");
+    case MEETING_NETWORK_SYNCING:return BSP_LANG("正在上传", "Uploading...");
+    case MEETING_NETWORK_RETRY:return BSP_LANG("等待重新上传", "Upload pending");
+    case MEETING_NETWORK_UPGRADE_REQUIRED:return BSP_LANG("服务需升级", "Update server");
+    case MEETING_NETWORK_STOPPING:return BSP_LANG("正在停止上传", "Stopping upload");
     default:return "";
     }
 }
@@ -72,7 +75,7 @@ static void refresh_recording_panel(const sc_snapshot_t *snapshot)
         displayed_record_status = snapshot->rec_status;
         bool recording = displayed_record_status == SC_REC_RECORDING;
         bool paused = displayed_record_status == SC_REC_PAUSED;
-        lv_label_set_text(recording_state, recording ? "录音中" : paused ? "已暂停" : "准备录音");
+        lv_label_set_text(recording_state, recording ? BSP_LANG("录音中", "Recording") : paused ? BSP_LANG("已暂停", "Paused") : BSP_LANG("准备录音", "Ready"));
         lv_obj_set_style_text_color(recording_state, lv_color_hex(paused ? ALERT : MUTED), 0);
         lv_arc_set_value(recording_ring, recording ? sc_audio_level() : 0);
     }
@@ -115,73 +118,86 @@ static void refresh(lv_timer_t *timer)
         lv_obj_add_flag(config_wifi_name,LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(config_ble_row,LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(config_ble_name,LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_y(body, normal_page && page == 0 ? 237 : 95);
+        lv_obj_set_y(body, normal_page && page == 0 ? BSP_LANG(237, 233) : 95);
+    }
+    if(BSP_ENGLISH && (!wifi || setup || !s.storage_ready || delete_visible)){
+        lv_obj_add_flag(export_name,LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(export_key,LV_OBJ_FLAG_HIDDEN);
     }
     if(setup){
         if(s.setup.state==MEETING_SETUP_PAIRING){
-            lv_label_set_text(title,"安全连接");
-            lv_label_set_text_fmt(body,"在电脑上输入配对码:\n\n%s\n\n等待配置...",s.setup.code);
-            lv_label_set_text(footer,"长按 OK 取消");
+            lv_label_set_text(title,BSP_LANG("安全连接", "Pair device"));
+            lv_label_set_text_fmt(body,BSP_LANG("在电脑上输入配对码:\n\n%s\n\n等待配置...", "Enter code on computer:\n\n%s\n\nWaiting for setup..."),s.setup.code);
+            lv_label_set_text(footer,BSP_LANG("长按 OK 取消", "Hold OK to cancel"));
         }else if(s.setup.state==MEETING_SETUP_REVIEW){
             char hash[65];
             for(unsigned i=0;i<32;i++)snprintf(hash+2*i,3,"%02X",s.setup.ca_sha256[i]);
-            lv_label_set_text(title,"确认配置");
+            lv_label_set_text(title,BSP_LANG("确认配置", "Verify setup"));
             lv_label_set_text_fmt(body,"CA SHA-256:\n%.16s\n%.16s\n%.16s\n%.16s\n\nUTC: %lld",
                                   hash,hash+16,hash+32,hash+48,(long long)s.setup.utc);
-            lv_label_set_text(footer,"OK 确认 | 长按取消");
+            lv_label_set_text(footer,BSP_LANG("OK 确认 | 长按取消", "OK confirm | Hold cancel"));
         }else if(s.setup.state==MEETING_SETUP_FIRST_CLOCK){
-            lv_label_set_text(title,"首次设置时间");
-            lv_label_set_text_fmt(body,"没有保存时间下限。\n请核对电脑时间。\n\nUTC: %lld\n\n手动配置",
+            lv_label_set_text(title,BSP_LANG("首次设置时间", "Set clock"));
+            lv_label_set_text_fmt(body,BSP_LANG("没有保存时间下限。\n请核对电脑时间。\n\nUTC: %lld\n\n手动配置", "Clock not set.\nCheck computer time.\n\nUTC: %lld\n\nManual setup"),
                                   (long long)s.setup.utc);
-            lv_label_set_text(footer,"OK 确认 | 长按取消");
+            lv_label_set_text(footer,BSP_LANG("OK 确认 | 长按取消", "OK confirm | Hold cancel"));
         }else{
-            lv_label_set_text(title,"配置已保存");
-            lv_label_set_text(body,"等待电脑确认。");
-            lv_label_set_text(footer,"长按 OK 取消");
+            lv_label_set_text(title,BSP_LANG("配置已保存", "Setup saved"));
+            lv_label_set_text(body,BSP_LANG("等待电脑确认。", "Waiting for computer."));
+            lv_label_set_text(footer,BSP_LANG("长按 OK 取消", "Hold OK to cancel"));
         }
         return;
     }
     if(!s.storage_ready){
-        lv_label_set_text(title,"存储不可用");
-        lv_label_set_text(body,"可能有录音。\n\n请使用恢复工具。\n不要格式化存储。");
-        lv_label_set_text(footer,"无法录音");return;
+        lv_label_set_text(title,BSP_LANG("存储不可用", "Storage unavailable"));
+        lv_label_set_text(body,BSP_LANG("可能有录音。\n\n请使用恢复工具。\n不要格式化存储。", "Recordings may remain.\n\nUse the recovery tool.\nDo not format."));
+        lv_label_set_text(footer,BSP_LANG("无法录音", "Recording disabled"));return;
     }
     if(delete_visible){
-        lv_label_set_text(title,s.delete_review.stage==MEETING_DELETE_UI_CONFIRM?"确认删除":"删除录音");
-        if(s.delete_commit_busy)lv_label_set_text(body,"正在准备删除...\n\n请稍候。");
-        else if(s.delete_review_busy)lv_label_set_text(body,"正在检查录音...\n\n长按 OK 取消。");
+        lv_label_set_text(title,s.delete_review.stage==MEETING_DELETE_UI_CONFIRM?BSP_LANG("确认删除", "Confirm deletion"):BSP_LANG("删除录音", "Delete recording"));
+        if(s.delete_commit_busy)lv_label_set_text(body,BSP_LANG("正在准备删除...\n\n请稍候。", "Preparing to delete...\n\nPlease wait."));
+        else if(s.delete_review_busy)lv_label_set_text(body,BSP_LANG("正在检查录音...\n\n长按 OK 取消。", "Checking recording...\n\nHold OK to cancel."));
         else if(s.delete_review.visibility==MEETING_DELETE_CONFIRMED)
-            lv_label_set_text(body,"服务器已确认。\n删除设备录音后\n服务器记录会保留。");
+            lv_label_set_text(body,BSP_LANG("服务器已确认。\n删除设备录音后\n服务器记录会保留。", "Upload confirmed.\nOnly the local copy\nwill be deleted."));
         else if(s.delete_review.visibility==MEETING_DELETE_UNCONFIRMED)
-            lv_label_set_text(body,"尚未收到确认。\n服务器可能有数据。\n设备将停止上传。");
-        else lv_label_set_text(body,"服务器状态未知。\n将删除设备录音。\n服务器数据可能保留。");
-        lv_label_set_text(footer,s.delete_commit_busy?"请稍候":s.delete_review_busy?"长按 OK 取消":
-                          s.delete_review.stage==MEETING_DELETE_UI_CONFIRM?"OK 删除 | 长按取消":"OK 继续 | 长按取消");return;
+            lv_label_set_text(body,BSP_LANG("尚未收到确认。\n服务器可能有数据。\n设备将停止上传。", "Upload not confirmed.\nServer may have a copy.\nUploads will stop."));
+        else lv_label_set_text(body,BSP_LANG("服务器状态未知。\n将删除设备录音。\n服务器数据可能保留。", "Server status unknown.\nLocal copy will be lost.\nServer copy may remain."));
+        lv_label_set_text(footer,s.delete_commit_busy?BSP_LANG("请稍候", "Please wait"):s.delete_review_busy?BSP_LANG("长按 OK 取消", "Hold OK to cancel"):
+                          s.delete_review.stage==MEETING_DELETE_UI_CONFIRM?BSP_LANG("OK 删除 | 长按取消", "OK delete | Hold cancel"):BSP_LANG("OK 继续 | 长按取消", "OK next | Hold cancel"));return;
     }
     if(wifi){
-        lv_label_set_text(title,"导出文件");
+        lv_label_set_text(title,BSP_LANG("导出文件", "Export files"));
+#if BSP_ENGLISH
+        lv_label_set_text_fmt(body,"Network:\n\nPassword:\n\nFiles: %lu",(unsigned long)s.wifi_files);
+        const char *key=s.password[0]?s.password:"None";
+        if(strcmp(lv_label_get_text(export_name),s.ssid))lv_label_set_text(export_name,s.ssid);
+        if(strcmp(lv_label_get_text(export_key),key))lv_label_set_text(export_key,key);
+        lv_obj_remove_flag(export_name,LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(export_key,LV_OBJ_FLAG_HIDDEN);
+#else
         lv_label_set_text_fmt(body,"网络:\n%s\n\n密码:\n%s\n\n文件数: %lu",s.ssid,
                               s.password[0]?s.password:"无密码",(unsigned long)s.wifi_files);
-        lv_label_set_text(footer,"长按 OK 停止");return;
+#endif
+        lv_label_set_text(footer,BSP_LANG("长按 OK 停止", "Hold OK to stop"));return;
     }
     if(page==0){
-        lv_label_set_text(title,"会议录音");
+        lv_label_set_text(title,BSP_LANG("会议录音", "Meeting Recorder"));
         refresh_recording_panel(&s);
         const char *detail=upload_detail_text(s.network);
-        lv_label_set_text_fmt(body,"录音 %lu 条 | 剩余 %lu KB%s%s",
+        lv_label_set_text_fmt(body,BSP_LANG("录音 %lu 条 | 剩余 %lu KB%s%s", "%lu files | %lu KB free%s%s"),
             (unsigned long)s.file_count,(unsigned long)s.free_kb,detail[0]?"\n":"",detail);
         lv_label_set_text(footer,s.toast[0]?sc_ui_toast_text(s.toast):
-                          s.rec_status==SC_REC_RECORDING?"OK 暂停 | 长按保存":
-                          s.rec_status==SC_REC_PAUSED?"OK 继续 | 长按保存":
-                          s.continuation_upload?"上传后续录 | 长按取消":"OK 录音 | 长按保存");
+                          s.rec_status==SC_REC_RECORDING?BSP_LANG("OK 暂停 | 长按保存", "OK pause | Hold to save"):
+                          s.rec_status==SC_REC_PAUSED?BSP_LANG("OK 继续 | 长按保存", "OK resume | Hold save"):
+                          s.continuation_upload?BSP_LANG("上传后续录 | 长按取消", "Auto-next | Hold cancel"):BSP_LANG("OK 录音 | 长按保存", "Press OK to record"));
     }else if(page==1){
         static sc_file_entry_t files[ROWS];char text[256];size_t pos=0;
         int selected=atomic_load(&selected_index);size_t start=selected<0?0:(size_t)selected/ROWS*ROWS;
         size_t count=sc_core_files_range(start,files,ROWS);
         uint32_t displayed=0;
-        lv_label_set_text(title,s.timezone_known?"录音列表":"录音列表 UTC");
+        lv_label_set_text(title,s.timezone_known?BSP_LANG("录音列表", "Recordings"):BSP_LANG("录音列表 UTC", "Recordings (UTC)"));
         if(display_start!=start){memset(display_times,0,sizeof(display_times));display_start=start;}
-        if(!count)snprintf(text,sizeof(text),"暂无录音。");
+        if(!count)snprintf(text,sizeof(text),BSP_LANG("暂无录音。", "No recordings yet."));
         else for(size_t i=0;i<count&&pos<sizeof(text);i++){
             if(selected>=0&&(size_t)selected==start+i)displayed=files[i].file_id;
             uint32_t sec=files[i].size/SC_UNIT_DATA/50u;
@@ -196,7 +212,7 @@ static void refresh(lv_timer_t *timer)
             struct tm date_tm;
             if(!(stamp->known&&gmtime_r(&seconds,&date_tm)&&
                  strftime(date,sizeof(date),"%y-%m-%d %H:%M",&date_tm)))
-                snprintf(date,sizeof(date),"#%lu 时间未知",(unsigned long)files[i].file_id);
+                snprintf(date,sizeof(date),BSP_LANG("#%lu 时间未知", "#%lu N/A"),(unsigned long)files[i].file_id);
             int n=snprintf(text+pos,sizeof(text)-pos,"%s%s %lu:%02lu\n",
                 selected>=0&&(size_t)selected==start+i?"> ":"  ",date,
                 (unsigned long)(sec/60),(unsigned long)(sec%60));
@@ -204,16 +220,16 @@ static void refresh(lv_timer_t *timer)
             pos+=(size_t)n;
         }
         lv_label_set_text(body,text);atomic_store(&displayed_selection_id,displayed);
-        lv_label_set_text(footer,s.toast[0]?sc_ui_toast_text(s.toast):(selected<0?"OK 选择 | 上下翻页":"上下选择 | 长按删除"));
+        lv_label_set_text(footer,s.toast[0]?sc_ui_toast_text(s.toast):(selected<0?BSP_LANG("OK 选择 | 上下翻页", "OK select | Up/down"):BSP_LANG("上下选择 | 长按删除", "Up/down | Hold delete")));
     }else{
-        lv_label_set_text(title,"配置");
+        lv_label_set_text(title,BSP_LANG("配置", "Settings"));
         char zone[24]="";
         if(s.timezone_known){int minutes=s.timezone_minutes;char sign=minutes<0?'-':'+';if(minutes<0)minutes=-minutes;
             snprintf(zone,sizeof(zone)," (UTC%c%02d:%02d)",sign,minutes/60,minutes%60);}
-        const char *wifi_state=s.wifi_has_ip?"已连接":wifi_connecting?"连接中":
-                               s.wifi_ap_missing?"未找到":"未连接";
-        const char *ble_state=!s.config_ble_active?"未启用":s.config_ble_authenticated?"已连接":
-                              s.config_ble_connected?"连接中":"等待连接";
+        const char *wifi_state=s.wifi_has_ip?BSP_LANG("已连接", "Online"):wifi_connecting?BSP_LANG("连接中", "Joining"):
+                               s.wifi_ap_missing?BSP_LANG("未找到", "Missing"):BSP_LANG("未连接", "Offline");
+        const char *ble_state=!s.config_ble_active?BSP_LANG("未启用", "Off"):s.config_ble_authenticated?BSP_LANG("已连接", "Linked"):
+                              s.config_ble_connected?BSP_LANG("连接中", "Linking"):BSP_LANG("等待连接", "Waiting");
         char *ssid=s.connected_ssid[0]?s.connected_ssid:s.target_ssid;
         for(char *c=ssid;*c;c++){
             if((unsigned char)*c<32||*c==127)*c=' ';
@@ -224,16 +240,16 @@ static void refresh(lv_timer_t *timer)
             lv_label_set_text(config_wifi_name,ssid);
         lv_obj_remove_flag(config_wifi_row,LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(config_wifi_name,LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text_fmt(config_ble_row,"蓝牙: %s",ble_state);
+        lv_label_set_text_fmt(config_ble_row,BSP_LANG("蓝牙: %s", "BT: %s"),ble_state);
         if(strcmp(lv_label_get_text(config_ble_name),s.config_peer_name))
             lv_label_set_text(config_ble_name,s.config_peer_name);
         lv_obj_remove_flag(config_ble_row,LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(config_ble_name,LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_y(body,95+2*(meeting_font_16.line_height+5));
-        lv_label_set_text_fmt(body,"\n设备编号\n%s\n时间: %s%s\n可用空间: %lu KB",
+        lv_label_set_text_fmt(body,BSP_LANG("\n设备编号\n%s\n时间: %s%s\n可用空间: %lu KB", "Device ID\n%s\nClock: %s\n%s\nFree: %lu KB"),
                               s.serial,
-                              s.time_synced?"已同步":s.time_checking?"检查中":"未同步",zone,(unsigned long)s.free_kb);
-        lv_label_set_text(footer,s.toast[0]?sc_ui_toast_text(s.toast):s.config_ble_active?"长按 OK 取消":"长按 OK 启用蓝牙配置");
+                              s.time_synced?BSP_LANG("已同步", "Synced"):s.time_checking?BSP_LANG("检查中", "Checking"):BSP_LANG("未同步", "Not synced"),zone,(unsigned long)s.free_kb);
+        lv_label_set_text(footer,s.toast[0]?sc_ui_toast_text(s.toast):s.config_ble_active?BSP_LANG("长按 OK 取消", "Hold OK to cancel"):BSP_LANG("长按 OK 启用蓝牙配置", "Hold OK for Bluetooth"));
     }
 }
 
@@ -303,13 +319,19 @@ esp_err_t sc_ui_init(void)
     title=make_text(screen,&meeting_font_16,20,55,200,INK);
     body=make_text(screen,&meeting_font_16,20,95,200,INK);
     create_recording_panel(screen);
-    config_wifi_row=make_text(screen,&meeting_font_16,20,95,200,INK);
-    config_wifi_name=make_text(screen,&meeting_font_16,116,95,104,INK);
+    config_wifi_row=make_text(screen,&meeting_font_16,20,95,BSP_LANG(200, 120),INK);
+    config_wifi_name=make_text(screen,&meeting_font_16,NAME_X,95,220-NAME_X,INK);
     lv_label_set_long_mode(config_wifi_name,LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    config_ble_row=make_text(screen,&meeting_font_16,20,95+meeting_font_16.line_height+5,200,INK);
-    config_ble_name=make_text(screen,&meeting_font_16,116,95+meeting_font_16.line_height+5,104,INK);
+    config_ble_row=make_text(screen,&meeting_font_16,20,95+meeting_font_16.line_height+5,BSP_LANG(200, 120),INK);
+    config_ble_name=make_text(screen,&meeting_font_16,NAME_X,95+meeting_font_16.line_height+5,220-NAME_X,INK);
     lv_label_set_long_mode(config_ble_name,LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    footer=make_text(screen,&meeting_font_16,20,282,200,MUTED);
+#if BSP_ENGLISH
+    export_name=make_text(screen,&meeting_font_16,20,120,200,INK);
+    export_key=make_text(screen,&meeting_font_16,20,170,200,INK);
+    lv_label_set_long_mode(export_name,LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    lv_label_set_long_mode(export_key,LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+#endif
+    footer=make_text(screen,&meeting_font_16,20,BSP_LANG(282, 286),200,MUTED);
     lv_screen_load(screen);
     refresh(NULL);
     lv_timer_create(refresh, 200, NULL);

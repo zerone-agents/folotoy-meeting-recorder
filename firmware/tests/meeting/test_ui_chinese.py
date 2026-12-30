@@ -16,7 +16,7 @@ class ChineseUi(unittest.TestCase):
         self.assertEqual(set(), needed - available, 'UI contains glyphs missing from the font')
         self.assertTrue(set(range(32, 127)).issubset(available))
     def test_status_messages_have_translations(self):
-        translated = set(re.findall(r'\{"([^"\\]+)",\s*"[^"\\]+"\}', status))
+        translated = set(re.findall(r'\{"([^"\\]+)",\s*BSP_LANG\("[^"\\]+", "[^"\\]+"\)\}', status))
         calls = re.findall(r'\b(?:toast|toast_for|wifi_end|bind_cancel)\((.*?)\)', core, re.S)
         emitted = set()
         for call in calls:

@@ -1,4 +1,5 @@
 // main/sc_ble.c —— D3200 BLE 外设实现(NimBLE)。
+#include "bsp_locale.h"
 #include "sc_ble.h"
 
 #include <string.h>
@@ -67,7 +68,7 @@ static int chr_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt 
         return 0;
     }
     if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
-        ESP_LOGI(TAG, "读取特征 handle=%u", attr);
+        ESP_LOGI(TAG, BSP_LANG("读取特征 handle=%u", "Read handle=%u"), attr);
         // 通知特征也必须有 access_cb(否则整个服务注册失败);真机读出单字节 0x00。
         static const uint8_t zero = 0x00;
         return os_mbuf_append(ctxt->om, &zero, 1) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
@@ -82,7 +83,7 @@ static int ota_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt 
     (void)arg;
     // 不支持 OTA:接受写入但丢弃(01 BB 已在命令层拒绝)。
     if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
-        ESP_LOGW(TAG, "忽略 OTA 特征写入 %u B", (unsigned)OS_MBUF_PKTLEN(ctxt->om));
+        ESP_LOGW(TAG, BSP_LANG("忽略 OTA 特征写入 %u B", "Ignored OTA write %u B"), (unsigned)OS_MBUF_PKTLEN(ctxt->om));
         return 0;
     }
     return BLE_ATT_ERR_UNLIKELY;
@@ -94,7 +95,7 @@ static int tx_power_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_
     (void)attr;
     (void)arg;
     if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_UNLIKELY;
-    ESP_LOGI(TAG, "读取 Tx Power");
+    ESP_LOGI(TAG, BSP_LANG("读取 Tx Power", "Read TX power"));
     static const int8_t level = 4;              // 与真机读数一致(dBm)
     return os_mbuf_append(ctxt->om, &level, 1) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
@@ -200,7 +201,7 @@ static void restart_adv(void)
     if (!s_want_adv || s_conn != BLE_HS_CONN_HANDLE_NONE) return;
     if (ble_gap_adv_active()) ble_gap_adv_stop();
     int rc = advertise();
-    if (rc != 0) ESP_LOGE(TAG, "广播启动失败: %d", rc);
+    if (rc != 0) ESP_LOGE(TAG, BSP_LANG("广播启动失败: %d", "Advertising failed: %d"), rc);
 }
 
 static int gap_event(struct ble_gap_event *event, void *arg)
@@ -214,7 +215,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             s_subscribed = false;
             struct ble_gap_conn_desc d;
             if (ble_gap_conn_find(s_conn, &d) == 0) {
-                ESP_LOGI(TAG, "已连接 handle=%u 间隔=%u×1.25ms 延迟=%u 超时=%u×10ms", s_conn, d.conn_itvl,
+                ESP_LOGI(TAG, BSP_LANG("已连接 handle=%u 间隔=%u×1.25ms 延迟=%u 超时=%u×10ms", "Connected handle=%u interval=%u x1.25ms latency=%u timeout=%u x10ms"), s_conn, d.conn_itvl,
                          d.conn_latency, d.supervision_timeout);
             }
             // 连接间隔 15~30 ms:实时音频需要约 9 KB/s 的通知吞吐。
@@ -224,7 +225,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             };
             ble_gap_update_params(s_conn, &up);
             int dl = ble_gap_set_data_len(s_conn, 251, 2120);
-            if (dl != 0) ESP_LOGW(TAG, "请求数据长度扩展失败: %d", dl);
+            if (dl != 0) ESP_LOGW(TAG, BSP_LANG("请求数据长度扩展失败: %d", "Data extension failed: %d"), dl);
             // 2M PHY:每包空口时间减半,同样的连接间隔里能多发几包。
             ble_gap_set_prefered_le_phy(s_conn, BLE_GAP_LE_PHY_2M_MASK | BLE_GAP_LE_PHY_1M_MASK,
                                         BLE_GAP_LE_PHY_2M_MASK | BLE_GAP_LE_PHY_1M_MASK, BLE_GAP_LE_PHY_CODED_ANY);
@@ -235,7 +236,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         }
         break;
     case BLE_GAP_EVENT_DISCONNECT:
-        ESP_LOGI(TAG, "已断开 reason=0x%x,历史最低空闲堆 %u B", event->disconnect.reason,
+        ESP_LOGI(TAG, BSP_LANG("已断开 reason=0x%x,历史最低空闲堆 %u B", "Disconnected reason=0x%x, min free %u B"), event->disconnect.reason,
                  (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
         s_conn = BLE_HS_CONN_HANDLE_NONE;
         s_subscribed = false;
@@ -244,17 +245,17 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         restart_adv();
         break;
     case BLE_GAP_EVENT_SUBSCRIBE:
-        ESP_LOGI(TAG, "订阅变化 handle=%u notify=%u", event->subscribe.attr_handle, event->subscribe.cur_notify);
+        ESP_LOGI(TAG, BSP_LANG("订阅变化 handle=%u notify=%u", "Subscription handle=%u notify=%u"), event->subscribe.attr_handle, event->subscribe.cur_notify);
         if (event->subscribe.attr_handle == s_notify_handle) {
             s_subscribed = event->subscribe.cur_notify != 0;
-            ESP_LOGI(TAG, "通知%s", s_subscribed ? "已订阅" : "已取消");
+            ESP_LOGI(TAG, BSP_LANG("通知%s", "Notifications %s"), s_subscribed ? BSP_LANG("已订阅", "on") : BSP_LANG("已取消", "off"));
             if (s_cbs.on_subscribe) s_cbs.on_subscribe(s_subscribed);
         }
         break;
     case BLE_GAP_EVENT_CONN_UPDATE: {
         struct ble_gap_conn_desc d;
         if (ble_gap_conn_find(event->conn_update.conn_handle, &d) == 0) {
-            ESP_LOGI(TAG, "连接参数 status=%d 间隔=%u×1.25ms 延迟=%u 超时=%u×10ms", event->conn_update.status,
+            ESP_LOGI(TAG, BSP_LANG("连接参数 status=%d 间隔=%u×1.25ms 延迟=%u 超时=%u×10ms", "Link status=%d interval=%u x1.25ms latency=%u timeout=%u x10ms"), event->conn_update.status,
                      d.conn_itvl, d.conn_latency, d.supervision_timeout);
         }
         break;
@@ -264,7 +265,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                  event->phy_updated.status);
         break;
     case BLE_GAP_EVENT_DATA_LEN_CHG:
-        ESP_LOGI(TAG, "数据长度 tx=%u rx=%u", event->data_len_chg.max_tx_octets, event->data_len_chg.max_rx_octets);
+        ESP_LOGI(TAG, BSP_LANG("数据长度 tx=%u rx=%u", "Length tx=%u rx=%u"), event->data_len_chg.max_tx_octets, event->data_len_chg.max_rx_octets);
         break;
     case BLE_GAP_EVENT_MTU:
         s_mtu = event->mtu.value;
@@ -274,7 +275,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         restart_adv();
         break;
     default:
-        ESP_LOGI(TAG, "GAP 事件 %d", event->type);  // 排查官方 App:配对/加密等未处理事件
+        ESP_LOGI(TAG, BSP_LANG("GAP 事件 %d", "GAP event %d"), event->type);  // 排查官方 App:配对/加密等未处理事件
         break;
     }
     return 0;
@@ -292,12 +293,12 @@ static void on_sync(void)
         }
         restart_adv();
     }
-    if (rc != 0) ESP_LOGE(TAG, "NimBLE 同步失败: %d", rc);
+    if (rc != 0) ESP_LOGE(TAG, BSP_LANG("NimBLE 同步失败: %d", "BLE sync failed: %d"), rc);
 }
 
 static void on_reset(int reason)
 {
-    ESP_LOGW(TAG, "NimBLE 复位: %d", reason);
+    ESP_LOGW(TAG, BSP_LANG("NimBLE 复位: %d", "BLE reset: %d"), reason);
 }
 
 static void host_task(void *arg)
@@ -321,7 +322,7 @@ esp_err_t sc_ble_start(const sc_ble_cbs_t *cbs, const sc_ble_adv_state_t *adv)
 
     esp_err_t err = nimble_port_init();
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "nimble_port_init 失败: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, BSP_LANG("nimble_port_init 失败: %s", "BLE init failed: %s"), esp_err_to_name(err));
         return err;
     }
     s_initialized = true;
@@ -331,7 +332,7 @@ esp_err_t sc_ble_start(const sc_ble_cbs_t *cbs, const sc_ble_adv_state_t *adv)
     if (rc == 0) rc = ble_gatts_add_svcs(GATT_SVCS);
     if (rc == 0) rc = ble_svc_gap_device_name_set(DEVICE_NAME);
     if (rc != 0) {
-        ESP_LOGE(TAG, "GATT 注册失败: %d", rc);
+        ESP_LOGE(TAG, BSP_LANG("GATT 注册失败: %d", "GATT registration failed: %d"), rc);
         nimble_port_deinit();
         s_initialized = false;
         return ESP_FAIL;
@@ -346,7 +347,7 @@ esp_err_t sc_ble_start(const sc_ble_cbs_t *cbs, const sc_ble_adv_state_t *adv)
         s_initialized = false;
         return ESP_ERR_NO_MEM;
     }
-    ESP_LOGI(TAG, "BLE 启动");
+    ESP_LOGI(TAG, BSP_LANG("BLE 启动", "BLE on"));
     return ESP_OK;
 }
 
@@ -363,7 +364,7 @@ esp_err_t sc_ble_stop(void)
     int rc = nimble_port_stop();
     if (rc == 0 && xSemaphoreTake(s_host_stopped, pdMS_TO_TICKS(STOP_TIMEOUT_MS)) != pdTRUE) rc = -1;
     if (rc != 0) {
-        ESP_LOGE(TAG, "NimBLE 停止失败: %d", rc);
+        ESP_LOGE(TAG, BSP_LANG("NimBLE 停止失败: %d", "BLE stop failed: %d"), rc);
         xSemaphoreGive(s_tx_mutex);
         return ESP_FAIL;
     }
@@ -374,7 +375,7 @@ esp_err_t sc_ble_stop(void)
     s_conn = BLE_HS_CONN_HANDLE_NONE;
     s_subscribed = false;
     xSemaphoreGive(s_tx_mutex);
-    ESP_LOGI(TAG, "BLE 已停止");
+    ESP_LOGI(TAG, BSP_LANG("BLE 已停止", "BLE off"));
     return err;
 }
 
@@ -435,7 +436,7 @@ esp_err_t sc_ble_send(const uint8_t *frame, size_t len, uint32_t timeout_ms)
     xSemaphoreGive(s_tx_mutex);
     uint32_t waited_ms = (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount() - started);
     if (err != ESP_OK || waited_ms > 500) {
-        ESP_LOGW(TAG, "通知发送 %u B 用时 %lu ms: %s(最后 rc=%d)", (unsigned)len, (unsigned long)waited_ms,
+        ESP_LOGW(TAG, BSP_LANG("通知发送 %u B 用时 %lu ms: %s(最后 rc=%d)", "Notify %u B in %lu ms: %s (rc=%d)"), (unsigned)len, (unsigned long)waited_ms,
                  esp_err_to_name(err), last_rc);
     }
     return err;

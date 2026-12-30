@@ -16,7 +16,20 @@ from archive_firmware import FULL_BIN, read_artifact, safe_path, verify_archive
 from verify_firmware import REQUIRED_IMAGES
 
 
-def package_release(build_dir: Path, output_dir: Path, version: str, commit: str) -> None:
+def verify_language(image: bytes, language: str) -> None:
+    # Check actual labels from the compiled UI, independent of build arguments.
+    markers = {"zh": ("会议录音", "准备录音", "首次设置时间"),
+               "en": ("Meeting Recorder", "Press OK to record", "Hold OK for Bluetooth")}
+    if language not in markers:
+        raise ValueError("expected zh or en")
+    for locale, labels in markers.items():
+        for label in labels:
+            if (label.encode() + b"\0" in image) != (language == locale):
+                raise ValueError(f"unexpected firmware UI for {language}: {label!r}")
+
+
+def package_release(build_dir: Path, output_dir: Path, version: str, commit: str,
+                    language: str = "zh") -> None:
     if len(version) > 31 or not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version):
         raise ValueError("firmware version must have the form MAJOR.MINOR.PATCH and fit in 31 bytes")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
@@ -41,9 +54,12 @@ def package_release(build_dir: Path, output_dir: Path, version: str, commit: str
     if merged[end:].strip(b"\xff"):
         raise ValueError("release firmware contains data after the application")
 
-    name = f"meeting-recorder-firmware-v{version}-full.bin"
+    verify_language(merged, language)
+    suffix = "" if language == "zh" else "-en"
+    name = f"meeting-recorder-firmware-v{version}{suffix}-full.bin"
     metadata = {
         "schema_version": 1,
+        "language": language,
         "version": version,
         "tag": f"firmware-v{version}",
         "source_commit": commit,
@@ -58,7 +74,7 @@ def package_release(build_dir: Path, output_dir: Path, version: str, commit: str
     for filename, data in (
         (name, merged),
         ("SHA256SUMS", f"{checksum}  {name}\n".encode("ascii")),
-        ("firmware-release.json", (json.dumps(metadata, indent=2) + "\n").encode("utf-8")),
+        (f"firmware-release{suffix}.json", (json.dumps(metadata, indent=2) + "\n").encode("utf-8")),
     ):
         with (output_dir / filename).open("xb") as artifact:
             artifact.write(data)
@@ -70,10 +86,11 @@ def main() -> int:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--commit", required=True)
+    parser.add_argument("--language", choices=("zh", "en"), default="zh")
     args = parser.parse_args()
 
     try:
-        package_release(args.build_dir, args.output_dir, args.version, args.commit)
+        package_release(args.build_dir, args.output_dir, args.version, args.commit, args.language)
     except (OSError, ValueError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1

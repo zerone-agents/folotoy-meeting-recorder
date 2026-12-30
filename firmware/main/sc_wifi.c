@@ -1,4 +1,5 @@
 // main/sc_wifi.c —— SoftAP + wss:// WebSocket 服务实现。
+#include "bsp_locale.h"
 #include "sc_wifi.h"
 
 #include <stdlib.h>
@@ -76,7 +77,7 @@ static esp_err_t generate_cert(char *cert, char *key)
     mbedtls_x509write_crt_free(&crt);
     mbedtls_pk_free(&pk);
     if (rc != 0) {
-        ESP_LOGE(TAG, "生成 TLS 证书失败: -0x%04x", -rc);
+        ESP_LOGE(TAG, BSP_LANG("生成 TLS 证书失败: -0x%04x", "TLS certificate failed: -0x%04x"), -rc);
         return ESP_FAIL;
     }
     return ESP_OK;
@@ -97,7 +98,7 @@ esp_err_t sc_wifi_prepare_cert(void)
         nvs_close(h);
         return ESP_OK;
     }
-    ESP_LOGI(TAG, "首次使用:生成自签名 TLS 证书");
+    ESP_LOGI(TAG, BSP_LANG("首次使用:生成自签名 TLS 证书", "Creating local TLS certificate"));
     err = generate_cert(s_cert, s_key);
     if (err == ESP_OK) err = nvs_set_str(h, "cert", s_cert);
     if (err == ESP_OK) err = nvs_set_str(h, "key", s_key);
@@ -150,7 +151,7 @@ static void ws_on_cmd(const sc_cmd_t *cmd, void *ctx)
 static esp_err_t ws_handler(httpd_req_t *req)
 {
     if (req->method == HTTP_GET) {
-        ESP_LOGI(TAG, "WebSocket 已连接,空闲堆 %u B,历史最低 %u B",
+        ESP_LOGI(TAG, BSP_LANG("WebSocket 已连接,空闲堆 %u B,历史最低 %u B", "WebSocket connected, free %u B, min %u B"),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
         sc_rx_init(&s_rx, false);
@@ -177,14 +178,14 @@ static esp_err_t ws_handler(httpd_req_t *req)
         if (strcasecmp(t, "ping") == 0) {
             ws_send_text(req, "pong");
         } else if (strcasecmp(t, "FINISH") == 0) {
-            ESP_LOGI(TAG, "客户端结束会话");
+            ESP_LOGI(TAG, BSP_LANG("客户端结束会话", "Client ended session"));
             ws_send_text(req, "OK");
             emit(SC_WIFI_EV_FINISH);
         } else {
             uint8_t bin[256];
             size_t n = sc_hex_decode(t, f.len, bin, sizeof(bin));
             if (n) sc_rx_feed(&s_rx, bin, n, ws_on_cmd, &sink);
-            else ESP_LOGW(TAG, "未识别的文本帧: %.32s", t);
+            else ESP_LOGW(TAG, BSP_LANG("未识别的文本帧: %.32s", "Unknown text: %.32s"), t);
         }
     } else if (f.type == HTTPD_WS_TYPE_BINARY) {
         sc_rx_feed(&s_rx, buf, f.len, ws_on_cmd, &sink);
@@ -196,7 +197,7 @@ static esp_err_t ws_handler(httpd_req_t *req)
 static void on_session_close(httpd_handle_t hd, int sockfd)
 {
     (void)hd;
-    ESP_LOGI(TAG, "连接关闭 fd=%d", sockfd);
+    ESP_LOGI(TAG, BSP_LANG("连接关闭 fd=%d", "Closed fd=%d"), sockfd);
     close(sockfd);
     emit(SC_WIFI_EV_WS_CLOSED);
 }
@@ -215,7 +216,7 @@ static esp_err_t start_server(void)
     conf.httpd.stack_size = 10 * 1024;
     esp_err_t err = httpd_ssl_start(&s_httpd, &conf);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "HTTPS 服务启动失败: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, BSP_LANG("HTTPS 服务启动失败: %s", "HTTPS failed: %s"), esp_err_to_name(err));
         return err;
     }
     static const httpd_uri_t ws = {
@@ -236,10 +237,10 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     (void)base;
     (void)data;
     if (id == WIFI_EVENT_AP_STACONNECTED) {
-        ESP_LOGI(TAG, "手机已加入热点");
+        ESP_LOGI(TAG, BSP_LANG("手机已加入热点", "Client joined"));
         emit(SC_WIFI_EV_STA_JOINED);
     } else if (id == WIFI_EVENT_AP_STADISCONNECTED) {
-        ESP_LOGI(TAG, "手机离开热点");
+        ESP_LOGI(TAG, BSP_LANG("手机离开热点", "Client left"));
         emit(SC_WIFI_EV_STA_LEFT);
     }
 }
@@ -288,13 +289,13 @@ esp_err_t sc_wifi_start(const char *ssid, const char *password, const sc_wifi_cb
     err = start_server();
     if (err != ESP_OK) goto fail;
     s_running = true;
-    ESP_LOGI(TAG, "SoftAP「%s」已开启,wss://192.168.4.1:%d,空闲堆 %u B(最大块 %u B)", ssid, SC_WIFI_PORT,
+    ESP_LOGI(TAG, BSP_LANG("SoftAP「%s」已开启,wss://192.168.4.1:%d,空闲堆 %u B(最大块 %u B)", "AP %s wss://192.168.4.1:%d free %u B, largest %u B"), ssid, SC_WIFI_PORT,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     return ESP_OK;
 
 fail:
-    ESP_LOGE(TAG, "Wi-Fi 启动失败: %s", esp_err_to_name(err));
+    ESP_LOGE(TAG, BSP_LANG("Wi-Fi 启动失败: %s", "Wi-Fi failed: %s"), esp_err_to_name(err));
     s_running = true;                           // 让 stop 统一回滚
     sc_wifi_stop();
     return err;
@@ -321,7 +322,7 @@ void sc_wifi_stop(void)
         s_netif = NULL;
     }
     s_running = false;
-    ESP_LOGI(TAG, "SoftAP 已关闭");
+    ESP_LOGI(TAG, BSP_LANG("SoftAP 已关闭", "AP off"));
 }
 
 bool sc_wifi_running(void)

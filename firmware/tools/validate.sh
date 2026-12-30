@@ -280,7 +280,7 @@ run_static_checks() {
     store_test_parent="$(mktemp -d /tmp/ms.XXXXXX)"
     "${CC:-cc}" -D_POSIX_C_SOURCE=200809L -DSC_STORE_TEST "-DSC_STORE_BASE_PATH=\"${store_test_parent}/s\"" \
         -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Itests/meeting/stubs -Imain \
-        tests/meeting/test_store_cleanup_integration.c main/sc_store.c main/sc_proto.c main/sc_ring.c main/meeting_create_file.c \
+        -Icomponents/bsp/include tests/meeting/test_store_cleanup_integration.c main/sc_store.c main/sc_proto.c main/sc_ring.c main/meeting_create_file.c \
         main/meeting_record.c main/meeting_record_nvs.c main/meeting_snapshot.c main/meeting_snapshot_nvs.c \
         main/meeting_recovery.c main/meeting_seal.c main/meeting_seal_nvs.c main/meeting_deletion.c main/meeting_deletion_nvs.c main/meeting_deletion_store.c main/meeting_delete_proof.c main/meeting_delete_proof_nvs.c main/meeting_snapshot_file.c main/meeting_scr1.c main/meeting_scr1_file.c \
         main/meeting_receipt.c main/meeting_confirmation.c main/meeting_confirmation_nvs.c \
@@ -440,6 +440,7 @@ run_static_checks() {
     "${test_dir}/test_agent_anchor"
     PYTHONDONTWRITEBYTECODE=1 python3 tests/meeting/test_prepare_time_anchor.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/meeting/test_ui_chinese.py
+    PYTHONDONTWRITEBYTECODE=1 python3 tests/meeting/test_release_languages.py
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/meeting/test_clock.c main/meeting_clock.c -o "${test_dir}/test_meeting_clock"
     "${test_dir}/test_meeting_clock"
@@ -548,6 +549,7 @@ run_firmware_checks() (
     trap 'rm -rf -- "$validation_build_dir"' EXIT
 
     configure_args=(-D "SDKCONFIG=${validation_build_dir}/sdkconfig")
+    configure_args+=(-D "MEETING_LANGUAGE=${MEETING_LANGUAGE:-zh}")
     if [[ -n "${MEETING_FIRMWARE_VERSION:-}" ]]; then
         configure_args+=(-D "PROJECT_VER=${MEETING_FIRMWARE_VERSION}")
     fi

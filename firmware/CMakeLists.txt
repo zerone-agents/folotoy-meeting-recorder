@@ -3,6 +3,16 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 project(FoloToy-AI-Passport)
 
+set(MEETING_LANGUAGE "zh" CACHE STRING "Default recorder language (zh or en)")
+if(MEETING_LANGUAGE STREQUAL "en")
+    foreach(component IN ITEMS main bsp)
+        idf_component_get_property(locale_target ${component} COMPONENT_LIB)
+        target_compile_definitions(${locale_target} PRIVATE BSP_ENGLISH=1)
+    endforeach()
+elseif(NOT MEETING_LANGUAGE STREQUAL "zh")
+    message(FATAL_ERROR "MEETING_LANGUAGE must be zh or en")
+endif()
+
 # ESP-IDF 5.5.3 Security 2 leaves a freed SRP handle in the session on error,
 # causing a double free when BLE disconnects. Compile the pinned, minimally
 # patched upstream file in the original component until the IDF fix lands.

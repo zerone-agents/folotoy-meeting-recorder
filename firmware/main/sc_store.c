@@ -1,4 +1,5 @@
 // main/sc_store.c —— 录音文件存储实现(LittleFS)。
+#include "bsp_locale.h"
 #include "sc_store.h"
 
 #include "sc_crypto.h"
@@ -274,25 +275,25 @@ static bool scan_catalog(boot_budget *budget)
         uint32_t id = (uint32_t)strtoul(de->d_name, NULL, 10);
         snprintf(p, sizeof(p), REC_DIR "/%s", de->d_name);
         if (id == 0 || !hdr_read(p, h) || sc_rd32(h + 8) != id) {
-            ESP_LOGE(TAG, "录音文件异常，已保留 %s", de->d_name);
+            ESP_LOGE(TAG, BSP_LANG("录音文件异常，已保留 %s", "Invalid file retained %s"), de->d_name);
             healthy = false;
             continue;
         }
         uint32_t frames = sc_rd32(h + 20);
         bool sealed=false;
         if (frames == FRAMES_OPEN && inspect_interrupted(p, id, &frames, &sealed, budget)) {
-            if(sealed)ESP_LOGI(TAG,"已验证保存录音，原文件保持不变 %s",de->d_name);
-            else ESP_LOGW(TAG, "发现中断录音，原文件保持不变 %s", de->d_name);
+            if(sealed)ESP_LOGI(TAG,BSP_LANG("已验证保存录音，原文件保持不变 %s", "Verified file retained %s"),de->d_name);
+            else ESP_LOGW(TAG, BSP_LANG("发现中断录音，原文件保持不变 %s", "Interrupted file retained %s"), de->d_name);
         } else if (frames == FRAMES_OPEN && inspect_empty_interrupted(p,id)) {
             frames=0;s_empty_interrupted=true;
             ESP_LOGW(TAG,"Empty interrupted recording retained for review: %lu",(unsigned long)id);
         } else if (frames == FRAMES_OPEN || frames == 0) {
-            ESP_LOGE(TAG, "录音未完成或为空，需人工恢复 %s", de->d_name);
+            ESP_LOGE(TAG, BSP_LANG("录音未完成或为空，需人工恢复 %s", "Manual recovery needed %s"), de->d_name);
             healthy = false;
             continue;
         }
         if (s_cat_count >= SC_STORE_MAX_FILES) {
-            ESP_LOGE(TAG, "录音条数超过上限 %u，已保留 %lu", SC_STORE_MAX_FILES, (unsigned long)id);
+            ESP_LOGE(TAG, BSP_LANG("录音条数超过上限 %u，已保留 %lu", "Over limit %u, kept %lu"), SC_STORE_MAX_FILES, (unsigned long)id);
             healthy = false;
             continue;
         }
@@ -324,7 +325,7 @@ esp_err_t sc_store_init(void)
     };
     esp_err_t err = esp_vfs_littlefs_register(&conf);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "LittleFS 挂载失败: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, BSP_LANG("LittleFS 挂载失败: %s", "LittleFS mount failed: %s"), esp_err_to_name(err));
         return err;
     }
     s_mounted = true;
@@ -335,17 +336,17 @@ esp_err_t sc_store_init(void)
     s_ready = healthy;
     unlock();
     if (!healthy) {
-        ESP_LOGE(TAG, "录音存储需要恢复，已禁止继续使用");
+        ESP_LOGE(TAG, BSP_LANG("录音存储需要恢复，已禁止继续使用", "Storage locked for recovery"));
         return ESP_FAIL;
     }
     s_cleanup_recovery_failed=!retire_completed_after_mount(&budget);
     if(!s_cleanup_recovery_failed)
         s_cleanup_recovery_failed=sc_store_resume_cleanups(boot_cooperate,&budget)!=MEETING_CLEANUP_DONE;
     ESP_LOGI(TAG,"Mount recovery idle breaks: %u",budget.pauses);
-    if(s_cleanup_recovery_failed)ESP_LOGE(TAG,"已确认录音清理恢复失败，保留剩余文件");
+    if(s_cleanup_recovery_failed)ESP_LOGE(TAG,BSP_LANG("已确认录音清理恢复失败，保留剩余文件", "Cleanup failed, remaining files kept"));
     uint32_t total, free_kb;
     sc_store_usage(&total, &free_kb);
-    ESP_LOGI(TAG, "存储就绪:%u 条录音,%lu/%lu KB 可用", (unsigned)s_cat_count,
+    ESP_LOGI(TAG, BSP_LANG("存储就绪:%u 条录音,%lu/%lu KB 可用", "Ready: %u files, %lu/%lu KB free"), (unsigned)s_cat_count,
              (unsigned long)free_kb, (unsigned long)total);
     return ESP_OK;
 }
@@ -966,7 +967,7 @@ esp_err_t sc_store_begin_timed(uint32_t file_id, uint32_t start_time,int64_t tru
     path_idx(p, sizeof(p), file_id);
     s_live.idx = s_live.f ? meeting_create_recording_file(p) : NULL;
     if (!s_live.f || !s_live.idx) {
-        ESP_LOGE(TAG, "创建录音文件失败: errno=%d", errno);
+        ESP_LOGE(TAG, BSP_LANG("创建录音文件失败: errno=%d", "Create failed errno=%d"), errno);
         if (s_live.f) fclose(s_live.f);
         if (s_live.idx) fclose(s_live.idx);
         memset(&s_live, 0, sizeof(s_live));
@@ -989,7 +990,7 @@ esp_err_t sc_store_begin_timed(uint32_t file_id, uint32_t start_time,int64_t tru
     s_cat[s_cat_count++] = (cat_entry_t){ .file_id = file_id, .start_time = start_time,
                                           .end_time = start_time, .frames = 0 };
     cat_sort();
-    ESP_LOGI(TAG, "开始录音文件 %lu", (unsigned long)file_id);
+    ESP_LOGI(TAG, BSP_LANG("开始录音文件 %lu", "Recording %lu"), (unsigned long)file_id);
 out:
     unlock();
     return err;
@@ -1079,7 +1080,7 @@ esp_err_t sc_store_end_timed(uint32_t end_time,uint8_t end_intent,const meeting_
     if (!ok) {
         s_ready = false;
         (void)failed_stage; /* Some host-test logging stubs discard arguments. */
-        ESP_LOGE(TAG, "录音保存失败 stage=%s，保留文件并停止存储操作", failed_stage);
+        ESP_LOGE(TAG, BSP_LANG("录音保存失败 stage=%s，保留文件并停止存储操作", "Save failed stage=%s, file kept, storage stopped"), failed_stage);
         unlock();
         return ESP_FAIL;
     }
@@ -1099,7 +1100,7 @@ esp_err_t sc_store_end_timed(uint32_t end_time,uint8_t end_intent,const meeting_
         e->frames = frames;
         e->end_time = end_time;
     }
-    ESP_LOGI(TAG, "录音文件 %lu 结束:%lu 帧", (unsigned long)id, (unsigned long)frames);
+    ESP_LOGI(TAG, BSP_LANG("录音文件 %lu 结束:%lu 帧", "File %lu closed: %lu frames"), (unsigned long)id, (unsigned long)frames);
     unlock();
     return ESP_OK;
 }
@@ -1425,7 +1426,7 @@ esp_err_t sc_store_delete(uint32_t file_id)
         }
         remove_files(file_id);
         cat_remove(file_id);
-        ESP_LOGI(TAG, "删除录音 %lu", (unsigned long)file_id);
+        ESP_LOGI(TAG, BSP_LANG("删除录音 %lu", "Deleted %lu"), (unsigned long)file_id);
     }
     unlock();
     return err;
@@ -1446,6 +1447,6 @@ esp_err_t sc_store_wipe(void)
         s_cat_count--;
     }
     unlock();
-    ESP_LOGW(TAG, "已清空全部录音");
+    ESP_LOGW(TAG, BSP_LANG("已清空全部录音", "All files cleared"));
     return ESP_OK;
 }
