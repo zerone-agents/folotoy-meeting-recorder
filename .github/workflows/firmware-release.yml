@@ -18,6 +18,10 @@ concurrency:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [zh, en]
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.identity.outputs.version }}
@@ -43,15 +47,22 @@ jobs:
           test "$commit" = "$(git rev-parse "${GITHUB_SHA}^{commit}")"
           printf 'version=%s\ncommit=%s\n' "$version" "$commit" >> "$GITHUB_OUTPUT"
 
+      - name: Check both UI languages and packaging guard
+        if: matrix.language == 'zh'
+        run: |
+          python3 -B firmware/tests/meeting/test_ui_chinese.py
+          python3 -B firmware/tests/meeting/test_release_languages.py
+
       - name: Build and verify complete firmware
         uses: espressif/esp-idf-ci-action@9d38657f3d789ca759b2b37aaf5ceffbc42c4f0d # v1
         env:
+          MEETING_LANGUAGE: ${{ matrix.language }}
           MEETING_FIRMWARE_VERSION: ${{ steps.identity.outputs.version }}
         with:
           path: firmware
           esp_idf_version: v5.5.3
           target: esp32c3
-          extra_docker_args: -e MEETING_FIRMWARE_VERSION
+          extra_docker_args: -e MEETING_FIRMWARE_VERSION -e MEETING_LANGUAGE
           command: MEETING_EXTRA_SDKCONFIG_DEFAULTS="$PWD/sdkconfig.meeting-upload.defaults" ./tools/validate.sh --firmware
 
       - name: Package firmware, checksums and source metadata
@@ -61,11 +72,11 @@ jobs:
         run: |
           python3 firmware/tools/package_firmware_release.py \
             --build-dir firmware/build --output-dir firmware-release \
-            --version "$VERSION" --commit "$SOURCE_COMMIT"
+            --version "$VERSION" --commit "$SOURCE_COMMIT" --language "${{ matrix.language }}"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: meeting-recorder-firmware
+          name: meeting-recorder-firmware-${{ matrix.language }}
           path: firmware-release/
           if-no-files-found: error
           retention-days: 7
@@ -79,7 +90,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          name: meeting-recorder-firmware
+          pattern: meeting-recorder-firmware-*
           path: firmware-release
 
       - name: Publish versioned firmware on GitHub Releases
@@ -91,14 +102,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          firmware="meeting-recorder-firmware-v${VERSION}-full.bin"
-          checksum=$(sha256sum "$firmware")
-          test "$checksum" = "$(cat SHA256SUMS)"
-          jq -e --arg tag "$GITHUB_REF_NAME" --arg version "$VERSION" --arg commit "$SOURCE_COMMIT" \
-            --arg file "$firmware" --arg sha "${checksum%% *}" \
-            '.tag == $tag and .version == $version and .source_commit == $commit and
-             .artifact.filename == $file and .artifact.sha256 == $sha and .artifact.flash_offset == 0' \
-            firmware-release.json > /dev/null
+          assets=()
+          for lang in zh en; do
+            dir="meeting-recorder-firmware-$lang"
+            suffix=""
+            if [[ "$lang" == en ]]; then suffix="-en"; fi
+            firmware="meeting-recorder-firmware-v${VERSION}${suffix}-full.bin"
+            metadata="firmware-release${suffix}.json"
+            checksum=$(cd "$dir" && sha256sum "$firmware")
+            test "$checksum" = "$(cat "$dir/SHA256SUMS")"
+            jq -e --arg tag "$GITHUB_REF_NAME" --arg version "$VERSION" --arg commit "$SOURCE_COMMIT" \
+              --arg lang "$lang" --arg file "$firmware" --arg sha "${checksum%% *}" \
+              '.tag == $tag and .version == $version and .source_commit == $commit and
+               .language == $lang and .artifact.filename == $file and
+               .artifact.sha256 == $sha and .artifact.flash_offset == 0' "$dir/$metadata" > /dev/null
+            printf '%s\n' "$checksum" >> SHA256SUMS
+            assets+=("$dir/$firmware" "$dir/$metadata")
+          done
 
           remote_commit=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_REF" "${GITHUB_REF}^{}" |
             awk -v ref="$GITHUB_REF" '$2 == ref { tag = $1 } $2 == ref "^{}" { peeled = $1 } END { print (peeled ? peeled : tag) }')
@@ -111,10 +131,12 @@ jobs:
           cat > "$notes" <<EOF
           Meeting Recorder firmware **v${VERSION}** built from [${SOURCE_COMMIT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${SOURCE_COMMIT}).
 
-          The full image starts at offset \`0x0\`. Back up any recordings and settings you need before installing. This version requires compatible, prepared recording storage.
+          Choose **-full.bin** for Chinese or **-en-full.bin** for English. Install only one image.
+
+          Each full image starts at offset \`0x0\`. Back up any recordings and settings you need before installing. This version requires compatible, prepared recording storage.
 
           See the [firmware release guide](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${SOURCE_COMMIT}/docs/firmware-releases.md) for download verification and installation details.
           EOF
-          gh release create "$GITHUB_REF_NAME" "$firmware" SHA256SUMS firmware-release.json \
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
             --title "Meeting Recorder Firmware v${VERSION}" --notes-file "$notes"

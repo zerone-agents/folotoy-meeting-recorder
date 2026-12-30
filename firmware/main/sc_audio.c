@@ -1,4 +1,5 @@
 // main/sc_audio.c —— 麦克风采集 + Opus 编码任务。
+#include "bsp_locale.h"
 #include "sc_audio.h"
 
 #include "bsp_audio.h"
@@ -87,7 +88,7 @@ static void capture_loop(void)
     while (s_run) {
         if (bsp_audio_read(s_pcm, sizeof(s_pcm)) != ESP_OK) {
             atomic_store(&s_capture_fault, true);
-            ESP_LOGW(TAG, "bsp_audio_read 失败,丢一帧");
+            ESP_LOGW(TAG, BSP_LANG("bsp_audio_read 失败,丢一帧", "Audio read failed, frame lost"));
             /* Some device errors return immediately rather than blocking for
              * an audio frame. Bound retry rate and let lower-priority tasks run. */
             TickType_t wait = pdMS_TO_TICKS(SC_AUDIO_FRAME_MS);
@@ -99,7 +100,7 @@ static void capture_loop(void)
         int n = opus_encode(s_enc, s_pcm, SC_AUDIO_FRAME_SAMPLES, s_pkt, sizeof(s_pkt));
         if (n < 0) {
             atomic_store(&s_capture_fault, true);
-            ESP_LOGW(TAG, "opus_encode 失败: %d", n);
+            ESP_LOGW(TAG, BSP_LANG("opus_encode 失败: %d", "Encoding failed: %d"), n);
             continue;
         }
         frames++;
@@ -109,7 +110,7 @@ static void capture_loop(void)
     s_running = false;
     atomic_store_explicit(&s_level, 0, memory_order_relaxed);
     if (frames) {
-        ESP_LOGI(TAG, "采集结束:%lu 帧,平均 %lu B/帧,栈剩余 %u B", (unsigned long)frames,
+        ESP_LOGI(TAG, BSP_LANG("采集结束:%lu 帧,平均 %lu B/帧,栈剩余 %u B", "Stopped: %lu frames, avg %lu B/frame, stack free %u B"), (unsigned long)frames,
                  (unsigned long)(bytes / frames), (unsigned)uxTaskGetStackHighWaterMark(NULL));
     }
 }
@@ -122,7 +123,7 @@ static void audio_task(void *arg)
         if (s_run) capture_loop();
         esp_err_t sleep_err=bsp_audio_sleep();
         s_codec_needs_reset=sleep_err!=ESP_OK;
-        if (sleep_err != ESP_OK) ESP_LOGW(TAG, "codec 休眠失败");
+        if (sleep_err != ESP_OK) ESP_LOGW(TAG, BSP_LANG("codec 休眠失败", "Codec sleep failed"));
         s_codec_prepared=false;
         s_quiescent=true;
         xSemaphoreGive(s_stopped);
@@ -158,7 +159,7 @@ static esp_err_t encoder_init(void)
     }
     int rc = opus_encoder_init(s_enc, SC_AUDIO_RATE, 1, OPUS_APPLICATION_VOIP);
     if (rc != OPUS_OK) {
-        ESP_LOGE(TAG, "opus_encoder_init 失败: %d", rc);
+        ESP_LOGE(TAG, BSP_LANG("opus_encoder_init 失败: %d", "Encoder init failed: %d"), rc);
         free(s_enc);
         s_enc = NULL;
         return ESP_FAIL;
@@ -189,7 +190,7 @@ esp_err_t sc_audio_init(sc_audio_frame_cb_t cb, void *ctx)
     if (!s_stopped) return ESP_ERR_NO_MEM;
     s_task = xTaskCreateStatic(audio_task, "sc_audio", AUDIO_TASK_STACK / sizeof(StackType_t), NULL,
                                AUDIO_TASK_PRIO, s_task_stack, &s_task_tcb);
-    ESP_LOGI(TAG, "Opus 编码器就绪(%d B 状态,%d bps SILK-WB)", opus_encoder_get_size(1), SC_AUDIO_BITRATE);
+    ESP_LOGI(TAG, BSP_LANG("Opus 编码器就绪(%d B 状态,%d bps SILK-WB)", "Opus ready (%d B, %d bps SILK-WB)"), opus_encoder_get_size(1), SC_AUDIO_BITRATE);
     return s_task ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
@@ -253,7 +254,7 @@ bool sc_audio_stop(void)
     s_run = false;
     // 采集循环最多再阻塞一个 I2S 读周期(20 ms)。
     if (xSemaphoreTake(s_stopped, pdMS_TO_TICKS(2000)) != pdTRUE) {
-        ESP_LOGW(TAG, "等待采集任务停止超时");
+        ESP_LOGW(TAG, BSP_LANG("等待采集任务停止超时", "Capture stop timed out"));
         return false;
     }
     return s_quiescent;

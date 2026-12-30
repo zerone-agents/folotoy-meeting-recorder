@@ -1,5 +1,6 @@
 // components/bsp/src/bsp_button.c
 // 移植自 trae_card/components/platform/platform_esp32/src/btn_iot_button.c
+#include "bsp_locale.h"
 #include "bsp_button.h"
 #include "bsp_pins.h"
 #include "iot_button.h"
@@ -98,7 +99,7 @@ static esp_err_t button_cleanup(void) {
         if (!s_btn[i]) continue;
         esp_err_t e = iot_button_delete(s_btn[i]);
         if (e != ESP_OK) {
-            ESP_LOGE(TAG, "按键 %d 回滚失败: %s", i, esp_err_to_name(e));
+            ESP_LOGE(TAG, BSP_LANG("按键 %d 回滚失败: %s", "Button %d rollback failed: %s"), i, esp_err_to_name(e));
             if (first_err == ESP_OK) first_err = e;
             continue;
         }
@@ -116,7 +117,7 @@ static esp_err_t button_cleanup(void) {
     if (s_cali) {
         esp_err_t e = adc_cali_delete_scheme_curve_fitting(s_cali);
         if (e != ESP_OK) {
-            ESP_LOGE(TAG, "ADC 校准回滚失败: %s", esp_err_to_name(e));
+            ESP_LOGE(TAG, BSP_LANG("ADC 校准回滚失败: %s", "ADC calibration rollback failed: %s"), esp_err_to_name(e));
             if (first_err == ESP_OK) first_err = e;
         } else {
             s_cali = NULL;
@@ -125,7 +126,7 @@ static esp_err_t button_cleanup(void) {
     if (s_adc) {
         esp_err_t e = adc_oneshot_del_unit(s_adc);
         if (e != ESP_OK) {
-            ESP_LOGE(TAG, "ADC unit 回滚失败: %s", esp_err_to_name(e));
+            ESP_LOGE(TAG, BSP_LANG("ADC unit 回滚失败: %s", "ADC rollback failed: %s"), esp_err_to_name(e));
             if (first_err == ESP_OK) first_err = e;
         } else {
             s_adc = NULL;
@@ -150,12 +151,12 @@ esp_err_t bsp_button_init(bsp_btn_cb_t cb, void *user) {
         return ESP_OK;
     }
     if (s_adc || s_cali) {
-        ESP_LOGE(TAG, "上次按键初始化回滚不完整，拒绝覆盖仍存活的 ADC 句柄");
+        ESP_LOGE(TAG, BSP_LANG("上次按键初始化回滚不完整，拒绝覆盖仍存活的 ADC 句柄", "ADC busy after failed rollback"));
         return ESP_ERR_INVALID_STATE;
     }
     for (int i = 0; i < BSP_BTN_COUNT; i++) {
         if (s_btn[i]) {
-            ESP_LOGE(TAG, "上次按键 %d 回滚不完整，拒绝重复分配资源", i);
+            ESP_LOGE(TAG, BSP_LANG("上次按键 %d 回滚不完整，拒绝重复分配资源", "Button %d still busy"), i);
             return ESP_ERR_INVALID_STATE;
         }
     }
@@ -166,7 +167,7 @@ esp_err_t bsp_button_init(bsp_btn_cb_t cb, void *user) {
     const adc_oneshot_unit_init_cfg_t ucfg = { .unit_id = BSP_BTN_ADC_UNIT };
     esp_err_t ae = adc_oneshot_new_unit(&ucfg, &s_adc);
     if (ae != ESP_OK) {
-        ESP_LOGE(TAG, "ADC unit 创建失败 (%s)", esp_err_to_name(ae));
+        ESP_LOGE(TAG, BSP_LANG("ADC unit 创建失败 (%s)", "ADC failed (%s)"), esp_err_to_name(ae));
         s_adc = NULL;
         (void)button_cleanup();
         return ae;
@@ -186,7 +187,7 @@ esp_err_t bsp_button_init(bsp_btn_cb_t cb, void *user) {
     };
     ae = adc_cali_create_scheme_curve_fitting(&cal, &s_cali);
     if (ae != ESP_OK) {
-        ESP_LOGE(TAG, "ADC 校准创建失败: %s", esp_err_to_name(ae));
+        ESP_LOGE(TAG, BSP_LANG("ADC 校准创建失败: %s", "ADC calibration failed: %s"), esp_err_to_name(ae));
         (void)button_cleanup();
         return ae; // No guessed mV: an unavailable reading is not an UP press.
     }
@@ -203,7 +204,7 @@ esp_err_t bsp_button_init(bsp_btn_cb_t cb, void *user) {
         };
         esp_err_t e = iot_button_create(&bc, &s_drivers[i].base, &s_btn[i]);
         if (e != ESP_OK || !s_btn[i]) {
-            ESP_LOGE(TAG, "按键 %d 创建失败 (%s) —— 检查 GPIO%d 的 ADC 配置与分压电阻",
+            ESP_LOGE(TAG, BSP_LANG("按键 %d 创建失败 (%s) —— 检查 GPIO%d 的 ADC 配置与分压电阻", "Button %d failed (%s), check GPIO%d ADC and divider"),
                      i, esp_err_to_name(e), BSP_BTN_ADC_CHANNEL);
             e = e == ESP_OK ? ESP_FAIL : e;
             (void)button_cleanup();
@@ -212,7 +213,7 @@ esp_err_t bsp_button_init(bsp_btn_cb_t cb, void *user) {
         void *idx = (void *)(intptr_t)i;
         e = register_callbacks(s_btn[i], idx);
         if (e != ESP_OK) {
-            ESP_LOGE(TAG, "按键 %d 回调注册失败: %s", i, esp_err_to_name(e));
+            ESP_LOGE(TAG, BSP_LANG("按键 %d 回调注册失败: %s", "Button %d callback failed: %s"), i, esp_err_to_name(e));
             (void)button_cleanup();
             return e;
         }
@@ -220,7 +221,7 @@ esp_err_t bsp_button_init(bsp_btn_cb_t cb, void *user) {
 
     s_sample_valid = false;
     s_ready = true;
-    ESP_LOGI(TAG, "按键就绪:ADC1_CH%d 三键分压,短按 %dms 长按 %dms",
+    ESP_LOGI(TAG, BSP_LANG("按键就绪:ADC1_CH%d 三键分压,短按 %dms 长按 %dms", "Buttons ready ADC1_CH%d tap %dms hold %dms"),
              BSP_BTN_ADC_CHANNEL, BSP_BTN_SHORT_PRESS_MS, BSP_BTN_LONG_PRESS_MS);
     return ESP_OK;
 }
@@ -244,7 +245,7 @@ esp_err_t bsp_button_prepare_deep_sleep(int *level) {
     // 既留下仍会轮询的驱动,又让调用方误以为可以安全入睡。
     esp_err_t err = button_cleanup();
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "按键/ADC 回滚不完整,拒绝切回数字输入: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, BSP_LANG("按键/ADC 回滚不完整,拒绝切回数字输入: %s", "Button rollback incomplete: %s"), esp_err_to_name(err));
         return err;
     }
 
@@ -253,13 +254,13 @@ esp_err_t bsp_button_prepare_deep_sleep(int *level) {
     err = gpio_set_direction(pin, GPIO_MODE_INPUT);
     if (err == ESP_OK) err = gpio_set_pull_mode(pin, GPIO_PULLUP_ONLY);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "按键脚切回数字输入失败: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, BSP_LANG("按键脚切回数字输入失败: %s", "Digital input failed: %s"), esp_err_to_name(err));
         return err;
     }
 
     // 上拉建立需要一点时间,再回读。
     vTaskDelay(pdMS_TO_TICKS(20));
     if (level) *level = gpio_get_level(pin);
-    ESP_LOGI(TAG, "按键已释放,深睡唤醒脚 GPIO%d 电平=%d", (int)pin, level ? *level : -1);
+    ESP_LOGI(TAG, BSP_LANG("按键已释放,深睡唤醒脚 GPIO%d 电平=%d", "Released, wake GPIO%d level=%d"), (int)pin, level ? *level : -1);
     return ESP_OK;
 }
