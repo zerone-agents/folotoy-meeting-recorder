@@ -233,3 +233,64 @@ test('restore reads an old safety schema without modifying it and migration is r
   for(let i=0;i<2;i++){s=new MeetingStore(out);a.equal(s.list('d','old').manifest.endedAt,null);s.close()}
  }finally{rmSync(dir,{recursive:true,force:true})}
 });
+
+test('device operations survive restore and require intact safety history',async t=>{
+ const {issueDevice,cancelUpload}=await import('../src/device-management.mjs');
+ const dir=mkdtempSync(join(tmpdir(),'meeting-restore-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const safetyPath=join(dir,'live'),backupPath=join(dir,'backup'),outputPath=join(dir,'out');
+ const live=new MeetingStore(safetyPath),token=Buffer.alloc(32,1).toString('base64url');
+ backupDatabase({sourcePath:safetyPath,outputPath:backupPath});
+ const args=['admin','op','d',token];
+ issueDevice(live,...args);
+ live.revokeDevice('d',digest(token),'rev');
+ const cancelArgs=['admin','cleanup',{deviceId:'d',credentialId:digest(token),uploadId:'later'}];
+ const cancelled=cancelUpload(live,...cancelArgs);
+ live.close();
+ restoreDatabase({safetyPath,backupPath,outputPath});
+ const restored=new MeetingStore(outputPath);
+ a.equal(issueDevice(restored,...args).revoked,true);
+ a.deepEqual(cancelUpload(restored,...cancelArgs),cancelled);
+ a.throws(()=>restored.create('d','later'),/conflict/);
+ restored.close();
+ const latest=join(dir,'latest');
+ backupDatabase({sourcePath:safetyPath,outputPath:latest});
+ a.throws(()=>restoreDatabase({safetyPath:backupPath,backupPath:latest,outputPath:join(dir,'bad')}),/stale_device_ledger/);
+ for(const table of ['revocation_events','device_operations']){
+  const damaged=join(dir,table);
+  const db=new DatabaseSync(safetyPath);
+  db.prepare('VACUUM INTO ?').run(damaged);
+  db.close();
+  const broken=new DatabaseSync(damaged);
+  broken.exec('DELETE FROM '+table);
+  broken.close();
+  a.throws(()=>restoreDatabase({safetyPath:damaged,backupPath,outputPath:damaged+'-restore'}),/device_ledger/);
+  a.throws(()=>backupDatabase({sourcePath:damaged,outputPath:damaged+'-backup'}),/device_ledger/);
+ }
+});
+
+test('pre-ledger backup and safety restore together without silently downgrading new backups',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'meeting-restore-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const safetyPath=join(dir,'live'),backupPath=join(dir,'backup'),outputPath=join(dir,'out');
+ const live=new MeetingStore(safetyPath);
+ live.registerDevice('d','a'.repeat(48));
+ for(const table of ['device_operations','revocation_events','device_credentials','revoked_tokens']){
+  live.db.exec('DROP TRIGGER count_'+table);
+  live.db.prepare('DELETE FROM service_metadata WHERE key=?').run(table+'_count');
+ }
+ live.db.exec('DROP TABLE device_operations');
+ live.db.prepare('VACUUM INTO ?').run(backupPath);
+ live.revokeDevice('d',digest('a'.repeat(48)),'r');
+ live.close();
+ restoreDatabase({backupPath,safetyPath,outputPath});
+ const restored=new MeetingStore(outputPath);
+ a.equal(restored.db.prepare("SELECT revoked FROM devices WHERE id='d'").get().revoked,1);
+ restored.close();
+ a.throws(()=>restoreDatabase({backupPath:outputPath,safetyPath,outputPath:join(dir,'mixed')}),/device_ledger/);
+ const db=new DatabaseSync(safetyPath);
+ a.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name='device_operations'").get(),undefined);
+ db.exec("INSERT INTO service_metadata VALUES('revoked_tokens_count','1')");
+ db.close();
+ a.throws(()=>restoreDatabase({backupPath,safetyPath,outputPath:join(dir,'partial')}),/device_ledger/);
+});
