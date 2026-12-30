@@ -251,6 +251,17 @@ static void test_migrated_retirement(void)
 }
 int main(void)
 {
+    /* A small credential fits even when a maximum-size slot would not. */
+    setup(true);
+    store.free=100;
+    execute();
+    setup(true);
+    store.free=100;
+    assert(step(1)==17);
+    memcpy(req.challenge,res.challenge,16);
+    store.free=ctx.reserve_entries+24;
+    assert(step(2)==20 && res.generation==1 && res.digest[0]==9);
+    assert(step(3)==20 && step(5)==24);
     test_migrated_retirement();
     test_unreceived();
     test_uncertain();

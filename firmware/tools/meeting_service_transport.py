@@ -79,7 +79,20 @@ class BleSession:
             response = await send(b'\x04')
             if response != b'\x00':
                 require(len(response) == RESPONSE.size, 'device requires a service firmware upgrade')
-                require(await send(b'\x05') == b'\x00', 'response frame ACK failed')
+                try:
+                    ack = await send(b'\x05')
+                except Exception as error:
+                    # The device switches to STA as soon as it receives this
+                    # ACK. CoreBluetooth may lose the final GATT read. Only
+                    # a correlated pending AUTHORIZE can resume by query.
+                    if packet[:5] != b'MSC1\x02' or decode(packet, response)['status'] != 17:
+                        raise
+                    if not isinstance(error, OSError):
+                        from bleak.exc import BleakError
+                        if not isinstance(error, BleakError):
+                            raise
+                    return response
+                require(ack == b'\x00', 'response frame ACK failed')
                 return response
             await asyncio.sleep(0.2)
 

@@ -111,6 +111,9 @@ static void run_worker_iteration(void)
     atomic_store(&s_enabled,true);
 }
 
+static int trial_calls;
+static void trial(void){assert(management_requested());trial_calls++;}
+
 static void test_recording_wifi(void)
 {
     int initial_passes=passes;
@@ -316,6 +319,11 @@ int main(void)
     atomic_store(&s_enabled,true);task_fn(NULL);
     assert(meeting_network_management_ready());
     atomic_store(&s_enabled,true);
+    assert(meeting_network_submit_trial(trial));
+    assert(!meeting_network_submit_trial(trial));
+    run_worker_iteration();
+    run_worker_iteration();
+    assert(trial_calls==1 && meeting_network_management_ready());
     fake_active=(meeting_wifi_slot){.generation=2,.ssid="new-wifi",.password="new-password",.request_id={1},.digest={2}};
     meeting_wifi_slots_io slot_io={.read_slot=read_active_slot,.read_pointer=read_active_pointer};
     strcpy(s_config.ssid,"wifi");strcpy(s_config.password,"12345678");
@@ -341,7 +349,11 @@ int main(void)
     /* Global shutdown waits until the management owner relinquishes STA. */
     atomic_store(&s_enabled,true);meeting_network_management_request();task_fn(NULL);
     atomic_store(&s_enabled,true);sta_running=1;release_management_on_stop_wait=1;
-    assert(meeting_network_stop_request());task_fn(NULL);
+    assert(meeting_network_submit_trial(trial));
+    assert(meeting_network_stop_request());
+    assert(!meeting_network_submit_trial(trial));
+    task_fn(NULL);
+    assert(trial_calls==2);
     assert(!release_management_on_stop_wait&&meeting_network_stop_complete());
     /* A stop requested inside an in-flight worker cancels it, retries radio
      * shutdown before wiping credentials, and only then reports complete. */

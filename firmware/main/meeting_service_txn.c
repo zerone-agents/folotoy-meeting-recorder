@@ -4,7 +4,7 @@
 
 /* Includes the blob index, chunk headers, and spill across page boundaries.
  * Keep room for both terminal and ACK writes even before a candidate exists. */
-enum { SLOT_COST=168, PREP_COST=11, CLOSE_COST=24, TIMEOUT_MS=60000 };
+enum { PREP_COST=11, CLOSE_COST=24, TIMEOUT_MS=60000 };
 
 static bool enter(meeting_service_ctx *c)
 {
@@ -225,7 +225,9 @@ static int process(meeting_service_ctx *c,const meeting_service_request *r,meeti
             if(close_attempt(c,&p,a,false,p.floor,false)) return MEETING_SERVICE_UNCERTAIN;
             return terminal(v,&p);
         }
-        if(!room(c,PREP_COST+CLOSE_COST+(a->action==MEETING_SERVICE_CLEAR?6:SLOT_COST)))
+        /* PREPARE contains only the payload digest. Reserve the journal and
+         * a durable abort + ACK now, then size the slot from AUTHORIZE. */
+        if(!room(c,PREP_COST+CLOSE_COST+6))
             return MEETING_SERVICE_FULL;
         prep=*r;
         if(c->random(c->user,prep.challenge) || zero(prep.challenge,16) ||
@@ -254,7 +256,11 @@ static int process(meeting_service_ctx *c,const meeting_service_request *r,meeti
         if(c->digest(c->user,empty?(const uint8_t *)"clear":r->payload,empty?5:r->payload_size,hash) ||
            memcmp(hash,a->target,32)) return MEETING_SERVICE_INVALID;
         if(!absent(c,SERVICE_SLOT0+slot)) return MEETING_SERVICE_UNCERTAIN;
-        if(!room(c,CLOSE_COST+(r->payload_size+95)/32+6)) return MEETING_SERVICE_FULL;
+        if(!room(c,CLOSE_COST+(r->payload_size+95)/32+6)){
+            if(!room(c,CLOSE_COST)) return MEETING_SERVICE_FULL;
+            if(close_attempt(c,&p,a,false,p.floor,true)) return MEETING_SERVICE_UNCERTAIN;
+            return terminal(v,&p);
+        }
         memset(c->live_challenge,0,16);
         if(service_stage(c,slot,r)) return MEETING_SERVICE_UNCERTAIN;
         uint64_t floor=p.floor;

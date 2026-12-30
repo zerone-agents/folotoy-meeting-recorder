@@ -17,6 +17,7 @@
 #include "meeting_ca.h"
 #include "meeting_sta.h"
 #include "meeting_restore.h"
+#include "meeting_network.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/task.h"
@@ -221,9 +222,8 @@ bool meeting_service_receive(meeting_config_ble_inbox *box,meeting_pairing_token
     return defer;
 }
 
-static void validate_task(void *unused)
+static void validate_candidate(void)
 {
-    (void)unused;
     meeting_service_request r;
     meeting_service_result result={0};
     meeting_config *wifi=calloc(1,sizeof(*wifi));
@@ -247,6 +247,11 @@ static void validate_task(void *unused)
     if(rc||!result.committed)status(BSP_LANG("连接失败", "Failed"),NULL);
     wipe_pending();
     atomic_store(&running,false);
+}
+static void validate_task(void *unused)
+{
+    (void)unused;
+    validate_candidate();
     vTaskDelete(NULL);
 }
 bool meeting_service_run(void)
@@ -255,7 +260,9 @@ bool meeting_service_run(void)
     atomic_store(&interrupted,false);
     atomic_store(&running,true);
     status(BSP_LANG("检查中", "Checking"),NULL);
-    if(xTaskCreate(validate_task,"service_trial",12288,NULL,4,NULL)==pdPASS)return true;
+    if(meeting_network_enabled()){
+        if(meeting_network_submit_trial(validate_candidate))return true;
+    }else if(xTaskCreate(validate_task,"service_trial",12288,NULL,4,NULL)==pdPASS)return true;
     (void)meeting_service_recover(&device);
     atomic_store(&running,false);wipe_pending();status(BSP_LANG("配置异常", "Check setup"),NULL);return false;
 }

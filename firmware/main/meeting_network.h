@@ -32,6 +32,8 @@ meeting_clock_view meeting_network_clock_view(int16_t *timezone_minutes);
  * cannot release; callers must not treat a timeout as successful shutdown.
  * The caller must separately serialize this operation with recording and
  * provisioning and arrange management preemption when needed. */
+/* Run a single service trial on the parked worker after BLE has stopped. */
+bool meeting_network_submit_trial(void (*trial)(void));
 bool meeting_network_stop_request(void);
 bool meeting_network_stop_complete(void);
 /* Wake the upload supervisor after a recording has been durably saved. */

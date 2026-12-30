@@ -6,6 +6,29 @@ from test_service_agent import Fixture, Server
 
 
 class CleanupTests(Fixture):
+    def test_only_correlated_pending_authorize_can_lose_transport_ack(self):
+        from meeting_service_transport import BleSession, RESPONSE, REQUEST
+        session = BleSession(bytes(range(32)))
+        session.security = object()
+        session.loop = asyncio.new_event_loop()
+        self.addCleanup(session.loop.close)
+        async def handshake(*args):
+            pass
+        async def command(transport, security, frame):
+            if frame == bytes([5]):
+                raise ConnectionError('radio returned to Wi-Fi')
+            return reply
+        with patch('meeting_service_transport.send_frames', handshake), patch('meeting_service_transport.command', command):
+            for op, status, nonce in [(2, 17, bytes(16)), (1, 17, bytes(16)), (2, 19, bytes(16)), (2, 17, bytes(range(16)))]:
+                session.started = False
+                packet = b'MSC1'+bytes([op])+bytes(REQUEST.size-5)
+                reply = RESPONSE.pack(b'MSR1', status, bytes(16), nonce, bytes(16), 0, 0, bytes(32), 0)
+                if op == 2 and status == 17 and nonce == bytes(16):
+                    self.assertEqual(session(packet), reply)
+                else:
+                    with self.assertRaises((ConnectionError, ValueError)):
+                        session(packet)
+
     def test_transport_reuses_session(self):
         from meeting_service_transport import BleSession
         calls = []

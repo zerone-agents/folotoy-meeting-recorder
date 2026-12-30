@@ -127,6 +127,22 @@ static void notify_worker(TickType_t wait)
     if(s_task)xTaskNotifyGive(s_task);
     xSemaphoreGive(s_lifecycle_lock);
 }
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+static _Atomic(void (*)(void)) service_job;
+bool meeting_network_submit_trial(void (*trial)(void))
+{
+    if(!trial||!s_lifecycle_lock||xSemaphoreTake(s_lifecycle_lock,portMAX_DELAY)!=pdTRUE)return false;
+    bool ok=s_task&&meeting_network_enabled()&&!atomic_load(&s_stop_requested)&&
+        (atomic_load(&s_management_state)&MANAGEMENT_MASK)==MANAGEMENT_DRAINED&&
+        !atomic_load(&service_job);
+    if(ok){
+        atomic_store(&service_job,trial);
+        xTaskNotifyGive(s_task);
+    }
+    xSemaphoreGive(s_lifecycle_lock);
+    return ok;
+}
+#endif
 bool meeting_network_stop_request(void)
 {
     if(!s_lifecycle_lock)return !meeting_network_enabled();
@@ -379,7 +395,19 @@ static void task(void *arg)
         .https={.origin=s_config.origin,.device_token=s_config.device_token,
         .ca_pem=preferred_ca,.fallback_ca_pem=preferred_ca==s_config.ca_pem?NULL:s_config.ca_pem,
         .is_cancelled=cancelled,.time_valid=time_valid},.has_ip=has_ip};
-    while(meeting_network_enabled()&&!atomic_load(&s_stop_requested)){
+    while(meeting_network_enabled()){
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+        /* A trial accepted while drained owns STA through its cleanup.
+         * Run before shutdown so cancellation cannot strand the coordinator. */
+        void (*trial)(void)=atomic_exchange(&service_job,NULL);
+        if(trial){trial();continue;}
+#endif
+        if(atomic_load(&s_stop_requested)){
+#if CONFIG_MEETING_SERVICE_EXPERIMENTAL
+            if(atomic_load(&service_job))continue;
+#endif
+            break;
+        }
         unsigned recording=atomic_load(&s_record_state);
         unsigned management=atomic_load(&s_management_state);
         if(record_phase(recording)!=RECORD_IDLE||(management&MANAGEMENT_MASK)!=MANAGEMENT_IDLE){
