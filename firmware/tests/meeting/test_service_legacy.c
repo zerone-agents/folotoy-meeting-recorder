@@ -75,7 +75,7 @@ esp_err_t esp_flash_read(void *chip,void *b,uint32_t off,uint32_t n)
 }
 bool meeting_ca_validate_pem(const char *pem,uint8_t hash[32],void *u)
 {(void)pem;(void)hash;(void)u;return true;}
-bool meeting_config_parse(const uint8_t *b,size_t n,meeting_ca_validate ca,void *u,meeting_config *out)
+bool meeting_config_parse_private(const uint8_t *b,size_t n,meeting_ca_validate ca,void *u,meeting_config *out)
 {
     (void)b;(void)u;
     assert(n==1 && ca==meeting_ca_validate_pem);

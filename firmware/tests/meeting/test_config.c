@@ -12,6 +12,15 @@ int main(void)
     assert(n>0&&meeting_config_parse((const uint8_t *)json,(size_t)n,ca,NULL,&out));
     assert(!strcmp(out.ssid,"test")&&!strcmp(out.origin,"https://example.com:443"));
     assert(out.utc==1800000000&&out.timezone_minutes==480&&out.ca_sha256[0]==1);
+    meeting_config draft;
+    assert(meeting_config_parse_private((const uint8_t *)json,n,ca,NULL,&draft));
+    assert(!strcmp(draft.origin,out.origin)&&draft.utc==out.utc);
+    char *bad=strstr(json,"dummy");assert(bad);*bad='x';
+    assert(!meeting_config_parse_private((const uint8_t *)json,n,ca,NULL,&draft));
+    for(size_t i=0;i<sizeof(draft);i++)assert(((unsigned char *)&draft)[i]==0);
+    assert(!meeting_config_parse((const uint8_t *)json,n,ca,NULL,&out));
+    assert(!strcmp(out.ssid,"test"));
+    *bad='d';
     meeting_config_clear(&out);for(size_t i=0;i<sizeof(out);i++)assert(((unsigned char *)&out)[i]==0);
     n=snprintf(json,sizeof(json),format,"test","https://example.com/path",hash,"");
     assert(!meeting_config_parse((const uint8_t *)json,(size_t)n,ca,NULL,&out));
